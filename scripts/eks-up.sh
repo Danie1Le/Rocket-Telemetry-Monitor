@@ -35,7 +35,7 @@ export AWS_REGION=$REGION AWS_DEFAULT_REGION=$REGION
 cat <<EOF
 Account $account, region $REGION. This creates, and bills to this account:
   terraform/main  SQS queues, DynamoDB tables (PAY_PER_REQUEST), SNS topics, alarms, the demo IAM user (no access key)
-  terraform/eks   the EKS cluster and its nodes, ECR repositories, the IRSA roles and OIDC provider
+  terraform/eks   the EKS cluster and its nodes, ECR repositories, the Pod Identity roles and associations (no OIDC provider)
   then            pushes 3 images to ECR, installs Envoy Gateway $ENVOY_GATEWAY and KEDA $KEDA, applies k8s/overlays/eks
 No NAT gateway and no load balancer. Destroy it the same day: scripts/eks-down.sh
 EOF
@@ -57,16 +57,11 @@ queue=$(main readings_queue_url)
 dlq=$(main dlq_url)
 topic=$(main alerts_topic_arn)
 tf_region=$(eks region)
-ingest_role=$(eks ingest_role_arn)
-processor_role=$(eks processor_role_arn)
-kubeconfig_cmd=$(eks update_kubeconfig_command)
+cluster=$(eks cluster_name)
 ecr_json=$(terraform -chdir=terraform/eks output -json ecr_repository_urls)
 [ "$tf_region" = "$REGION" ] || { echo "terraform/eks region is $tf_region, expected $REGION" >&2; exit 1; }
 
-# Run the output command as words, never through eval.
-read -r -a argv <<<"$kubeconfig_cmd"
-[ "${argv[*]:0:3}" = "aws eks update-kubeconfig" ] || { echo "unexpected update_kubeconfig_command: $kubeconfig_cmd" >&2; exit 1; }
-"${argv[@]}"
+aws eks update-kubeconfig --region "$REGION" --name "$cluster" --alias "$CONTEXT"
 k() { kubectl --context "$CONTEXT" "$@"; }
 k get nodes
 
@@ -96,11 +91,8 @@ done
 k apply --server-side -f "https://github.com/envoyproxy/gateway/releases/download/$ENVOY_GATEWAY/install.yaml"
 k -n envoy-gateway-system wait deployment/envoy-gateway --for=condition=Available --timeout=10m
 k apply --server-side -f "https://github.com/kedacore/keda/releases/download/$KEDA/keda-${KEDA#v}.yaml"
-# KEDA trades its own web identity token for the processor role (identityOwner: workload), so its
-# ServiceAccount needs an IRSA annotation for the webhook to mount that token, and the processor
-# role must trust system:serviceaccount:keda:keda-operator. A restart picks up the token.
-k -n keda annotate serviceaccount keda-operator "eks.amazonaws.com/role-arn=$processor_role" --overwrite
-k -n keda rollout restart deployment/keda-operator
+# keda/keda-operator already has its Pod Identity association from terraform/eks (created above),
+# so its pods start with the telemetry-keda role's credentials.
 k -n keda wait deployment --all --for=condition=Available --timeout=10m
 
 # sensors.yaml lives outside k8s/, as in scripts/kind-up.sh. The emulator ConfigMaps are kind-only.
@@ -109,8 +101,8 @@ k -n telemetry create configmap sensors --from-file=sensors.yaml --dry-run=clien
 scripts/ingest-key.sh "$CONTEXT"
 
 printf 'TELEMETRY_QUEUE_URL=%s\nQUEUE_URL=%s\nDLQ_URL=%s\nALERTS_TOPIC_ARN=%s\n' "$queue" "$queue" "$dlq" "$topic" > k8s/overlays/eks/eks.env
-printf 'SIMULATOR_IMAGE=%s\nINGEST_IMAGE=%s\nPROCESSOR_IMAGE=%s\nINGEST_ROLE_ARN=%s\nPROCESSOR_ROLE_ARN=%s\n' \
-  "$simulator_repo:$tag" "$ingest_repo:$tag" "$processor_repo:$tag" "$ingest_role" "$processor_role" > k8s/overlays/eks/account.env
+printf 'SIMULATOR_IMAGE=%s\nINGEST_IMAGE=%s\nPROCESSOR_IMAGE=%s\n' \
+  "$simulator_repo:$tag" "$ingest_repo:$tag" "$processor_repo:$tag" > k8s/overlays/eks/account.env
 
 # A LoadBalancer Service would create a billable cloud load balancer: refuse to apply one.
 rendered=$(kubectl kustomize k8s/overlays/eks)

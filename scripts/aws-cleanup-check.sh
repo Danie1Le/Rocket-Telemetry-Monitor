@@ -61,9 +61,6 @@ check "NAT gateways" aws ec2 describe-nat-gateways --region "$region" \
 check "Elastic IPs" aws ec2 describe-addresses --region "$region" --query 'Addresses[].PublicIp'
 check "ECR repositories telemetry/*" aws ecr describe-repositories --region "$region" \
   --query "repositories[?starts_with(repositoryName, 'telemetry/')].repositoryName"
-# IAM is global; an IRSA provider's URL names the cluster's region.
-check "EKS OIDC providers for $region" aws iam list-open-id-connect-providers \
-  --query "OpenIDConnectProviderList[?contains(Arn, 'oidc.eks.$region.amazonaws.com')].Arn"
 check "CloudWatch log groups /aws/eks/*" aws logs describe-log-groups --region "$region" \
   --log-group-name-prefix /aws/eks/ --query 'logGroups[].logGroupName'
 

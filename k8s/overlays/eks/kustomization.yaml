@@ -9,12 +9,12 @@ resources:
 #   cp k8s/overlays/eks/eks.env.example k8s/overlays/eks/eks.env
 #   cp k8s/overlays/eks/account.env.example k8s/overlays/eks/account.env
 #   kubectl kustomize k8s/overlays/eks
-# AWS credentials come from IRSA only: no aws-credentials Secret and no access key on EKS.
+# AWS credentials come from EKS Pod Identity only: no aws-credentials Secret and no access key on EKS.
 configMapGenerator:
   - name: ingest-env
     envs: [eks.env]
     literals:
-      # Empty endpoints make the SDK use real AWS and its default credential chain (here, IRSA).
+      # Empty endpoints make the SDK use real AWS and its default credential chain (here, EKS Pod Identity).
       - TELEMETRY_SQS_ENDPOINT=
       - TELEMETRY_DYNAMODB_ENDPOINT=
   - name: processor-env
@@ -44,7 +44,8 @@ patches:
       - op: add
         path: /spec/template/spec/serviceAccountName
         value: processor
-  # KEDA reads the processor ServiceAccount's role-arn annotation and assumes that role itself
+  # KEDA reads the queue depth with its own identity: terraform/eks associates keda/keda-operator
+  # with a role that has only sqs:GetQueueAttributes on the readings queue
   # (https://keda.sh/docs/2.21/authentication-providers/aws/). The name stays aws-credentials
   # because the base ScaledObject refers to it.
   - target: { kind: TriggerAuthentication, name: aws-credentials }
@@ -53,7 +54,7 @@ patches:
         path: /spec/secretTargetRef
       - op: add
         path: /spec/podIdentity
-        value: { provider: aws, identityOwner: workload }
+        value: { provider: aws, identityOwner: keda }
 # Each scripts/eks-up.sh run pushes a new tag, so the base's IfNotPresent pulls every new image.
 replacements:
   - source: { kind: ConfigMap, name: eks-account, fieldPath: data.SIMULATOR_IMAGE }
@@ -71,13 +72,3 @@ replacements:
       - select: { kind: Deployment, name: processor }
         fieldPaths:
           - spec.template.spec.containers.[name=processor].image
-  - source: { kind: ConfigMap, name: eks-account, fieldPath: data.INGEST_ROLE_ARN }
-    targets:
-      - select: { kind: ServiceAccount, name: ingest }
-        fieldPaths:
-          - metadata.annotations.[eks.amazonaws.com/role-arn]
-  - source: { kind: ConfigMap, name: eks-account, fieldPath: data.PROCESSOR_ROLE_ARN }
-    targets:
-      - select: { kind: ServiceAccount, name: processor }
-        fieldPaths:
-          - metadata.annotations.[eks.amazonaws.com/role-arn]
