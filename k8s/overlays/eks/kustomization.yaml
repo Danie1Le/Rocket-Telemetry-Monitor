@@ -1,0 +1,83 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: telemetry
+resources:
+  - ../../base
+  - serviceaccounts.yaml
+# A short-lived EKS cluster in us-east-2 (terraform/eks) with real SQS, DynamoDB and SNS (terraform/main).
+# scripts/eks-up.sh writes both env files (gitignored) from `terraform output`. To render offline:
+#   cp k8s/overlays/eks/eks.env.example k8s/overlays/eks/eks.env
+#   cp k8s/overlays/eks/account.env.example k8s/overlays/eks/account.env
+#   kubectl kustomize k8s/overlays/eks
+# AWS credentials come from IRSA only: no aws-credentials Secret and no access key on EKS.
+configMapGenerator:
+  - name: ingest-env
+    envs: [eks.env]
+    literals:
+      # Empty endpoints make the SDK use real AWS and its default credential chain (here, IRSA).
+      - TELEMETRY_SQS_ENDPOINT=
+      - TELEMETRY_DYNAMODB_ENDPOINT=
+  - name: processor-env
+    envs: [eks.env]
+  # Only a source for the replacements below. local-config keeps it out of the rendered output.
+  - name: eks-account
+    envs: [account.env]
+    options:
+      disableNameSuffixHash: true
+      annotations: { config.kubernetes.io/local-config: "true" }
+patches:
+  # Drop the base's aws-credentials Secret from the env; the test op fails the render if base moves it.
+  - target: { kind: Deployment, name: "ingest|processor" }
+    patch: |
+      - op: test
+        path: /spec/template/spec/containers/0/envFrom/1/secretRef/name
+        value: aws-credentials
+      - op: remove
+        path: /spec/template/spec/containers/0/envFrom/1
+  - target: { kind: Deployment, name: ingest }
+    patch: |
+      - op: add
+        path: /spec/template/spec/serviceAccountName
+        value: ingest
+  - target: { kind: Deployment, name: processor }
+    patch: |
+      - op: add
+        path: /spec/template/spec/serviceAccountName
+        value: processor
+  # KEDA reads the processor ServiceAccount's role-arn annotation and assumes that role itself
+  # (https://keda.sh/docs/2.21/authentication-providers/aws/). The name stays aws-credentials
+  # because the base ScaledObject refers to it.
+  - target: { kind: TriggerAuthentication, name: aws-credentials }
+    patch: |
+      - op: remove
+        path: /spec/secretTargetRef
+      - op: add
+        path: /spec/podIdentity
+        value: { provider: aws, identityOwner: workload }
+# Each scripts/eks-up.sh run pushes a new tag, so the base's IfNotPresent pulls every new image.
+replacements:
+  - source: { kind: ConfigMap, name: eks-account, fieldPath: data.SIMULATOR_IMAGE }
+    targets:
+      - select: { kind: Deployment, name: simulator }
+        fieldPaths:
+          - spec.template.spec.containers.[name=simulator].image
+  - source: { kind: ConfigMap, name: eks-account, fieldPath: data.INGEST_IMAGE }
+    targets:
+      - select: { kind: Deployment, name: ingest }
+        fieldPaths:
+          - spec.template.spec.containers.[name=ingest].image
+  - source: { kind: ConfigMap, name: eks-account, fieldPath: data.PROCESSOR_IMAGE }
+    targets:
+      - select: { kind: Deployment, name: processor }
+        fieldPaths:
+          - spec.template.spec.containers.[name=processor].image
+  - source: { kind: ConfigMap, name: eks-account, fieldPath: data.INGEST_ROLE_ARN }
+    targets:
+      - select: { kind: ServiceAccount, name: ingest }
+        fieldPaths:
+          - metadata.annotations.[eks.amazonaws.com/role-arn]
+  - source: { kind: ConfigMap, name: eks-account, fieldPath: data.PROCESSOR_ROLE_ARN }
+    targets:
+      - select: { kind: ServiceAccount, name: processor }
+        fieldPaths:
+          - metadata.annotations.[eks.amazonaws.com/role-arn]

@@ -46,6 +46,9 @@ docs/progress/
 
 # Generated from terraform output by scripts/aws-up.sh
 k8s/overlays/aws/aws.env
+# Generated from terraform output by scripts/eks-up.sh
+k8s/overlays/eks/eks.env
+k8s/overlays/eks/account.env
 
 # Local Claude Code state and agent worktrees
 .claude/
