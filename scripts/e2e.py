@@ -1,4 +1,6 @@
-"""Runs fault scenarios end to end on the kind cluster from scripts/kind-up.sh.
+"""Runs fault scenarios end to end (kind by default, any cluster with --context).
+
+The default cluster is the kind cluster from scripts/kind-up.sh.
 
 For each scenario: restart the simulator on it, read the new flight's id from its log, poll
 GET /alerts through the Gateway, and assert the flight raises exactly the expected alerts.
@@ -6,14 +8,21 @@ Prints each alert's detection time in seconds after its fault starts: `opened` i
 openedAt, `appeared` is when GET /alerts first returned it (polled every second, on this
 machine's clock: on Docker Desktop that can run a second or two behind the cluster's).
 
-Run from the repo root: uv run --project simulator scripts/e2e.py [scenario ...]
+On kind, GET /alerts goes to localhost:8080, which k8s/kind.yaml maps to the Gateway's
+NodePort. Any other context has no such mapping, so the script runs `kubectl port-forward` to
+the Gateway's Envoy Service (see gateway()) and polls through that.
+
+Run from the repo root: uv run --project simulator scripts/e2e.py [--context C] [scenario ...]
 """
 
+import argparse
+import atexit
 import base64
 import json
 import re
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -25,7 +34,17 @@ from simulator.contracts import load_sensors
 from simulator.faults import load_scenario
 from simulator.flight import flight_seconds
 
+KIND_CONTEXT = "kind-telemetry"
+NAMESPACE = "telemetry"
+# Every kubectl call reads this; main() here and in measure.py set it from --context.
+CONTEXT = KIND_CONTEXT
 ALERTS_URL = "http://localhost:8080/alerts?flightId="
+# Envoy Gateway labels the Envoy Service it creates for a Gateway with the Gateway's name and
+# namespace. The Service's own name ends in a hash, so it is looked up, not hardcoded.
+GATEWAY_LABELS = (
+    "gateway.envoyproxy.io/owning-gateway-name=telemetry,"
+    f"gateway.envoyproxy.io/owning-gateway-namespace={NAMESPACE}"
+)
 SCENARIOS = Path(__file__).resolve().parents[1] / "scenarios"
 # Seconds from a fault's start until its alert must be readable, and how long after the last
 # fault ends a late alert is still awaited. The rules alone take up to 13 s (drift: rolling
@@ -45,13 +64,122 @@ EXPECTED = {
 }
 
 
-def kubectl(*args: str) -> str:
+def use_context(name: str) -> None:
+    global CONTEXT
+    CONTEXT = name
+    gateway.cache_clear()
+    api_key.cache_clear()
+
+
+def add_context_option(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--context",
+        default=KIND_CONTEXT,
+        help=f"kube context of the cluster to run against (default {KIND_CONTEXT})",
+    )
+
+
+def kubectl_argv(*args: str, namespace: str | None = NAMESPACE) -> list[str]:
+    """kubectl on CONTEXT. namespace=None leaves -n out (for -A, or a cluster-wide read)."""
+    return [
+        "kubectl",
+        "--context",
+        CONTEXT,
+        *(["-n", namespace] if namespace else []),
+        *args,
+    ]
+
+
+def kubectl(*args: str, namespace: str | None = NAMESPACE, **kwargs) -> str:
+    """Runs kubectl_argv(); kwargs go to subprocess.run (input=, cwd=)."""
     return subprocess.run(
-        ["kubectl", "--context", "kind-telemetry", "-n", "telemetry", *args],
+        kubectl_argv(*args, namespace=namespace),
         check=True,
         capture_output=True,
         text=True,
+        **kwargs,
     ).stdout
+
+
+@cache
+def gateway() -> dict:
+    """The in-cluster Service in front of ingest: the Gateway's Envoy Service when it has a
+    ready endpoint, else ingest's own Service (bypassing the Gateway). `via` says which."""
+    found = kubectl(
+        "get", "services", "-A", "-l", GATEWAY_LABELS, "-o", "json", namespace=None
+    )
+    for service in json.loads(found)["items"]:
+        namespace, name = service["metadata"]["namespace"], service["metadata"]["name"]
+        selector = f"kubernetes.io/service-name={name}"
+        slices = kubectl(
+            "get", "endpointslices", "-l", selector, "-o", "json", namespace=namespace
+        )
+        endpoints = [
+            e for s in json.loads(slices)["items"] for e in s.get("endpoints") or []
+        ]
+        if any(e.get("conditions", {}).get("ready") for e in endpoints):
+            port = service["spec"]["ports"][0]["port"]
+            return {
+                "via": "gateway",
+                "namespace": namespace,
+                "service": name,
+                "port": port,
+            }
+    print(
+        "no ready Envoy Service for Gateway telemetry: going to ingest directly",
+        flush=True,
+    )
+    return {"via": "ingest", "namespace": NAMESPACE, "service": "ingest", "port": 8080}
+
+
+def drain(stream) -> None:
+    for _ in stream:
+        pass
+
+
+forward: subprocess.Popen | None = None
+forward_url = ""
+
+
+def alerts_url() -> str:
+    """GET /alerts?flightId= on kind's host port, or through a port-forward on any other
+    context (restarted if it died, e.g. when the Envoy pod it was bound to restarted)."""
+    global forward, forward_url
+    if CONTEXT == KIND_CONTEXT:
+        return ALERTS_URL
+    if forward is None or forward.poll() is not None:
+        target = gateway()
+        # No local port (":80"): kubectl picks a free one and prints it.
+        forward = subprocess.Popen(
+            kubectl_argv(
+                "port-forward",
+                f"svc/{target['service']}",
+                f":{target['port']}",
+                namespace=target["namespace"],
+            ),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+        )
+        atexit.register(forward.terminate)
+        # "Forwarding from 127.0.0.1:54321 -> 10080", then the same for [::1].
+        port = None
+        for line in forward.stdout:
+            if port := re.search(r"127\.0\.0\.1:(\d+)", line):
+                break
+        if not port:  # kubectl exited without forwarding
+            raise SystemExit(f"kubectl port-forward to {target['service']} failed")
+        # It prints a line per connection: keep reading so the pipe never fills and blocks it.
+        threading.Thread(target=drain, args=(forward.stdout,), daemon=True).start()
+        forward_url = f"http://127.0.0.1:{port[1]}/alerts?flightId="
+    return forward_url
+
+
+def alerts_via() -> str:
+    """How GET /alerts is reached, for the results JSON."""
+    if CONTEXT == KIND_CONTEXT:
+        return "kind host port 8080 -> Gateway NodePort"
+    return f"kubectl port-forward -> {gateway()['via']}"
 
 
 @cache
@@ -90,7 +218,7 @@ def start_flight(scenario: str) -> str:
 
 def alerts(flight_id: str) -> list[dict]:
     request = urllib.request.Request(
-        ALERTS_URL + flight_id, headers={"X-Api-Key": api_key()}
+        alerts_url() + flight_id, headers={"X-Api-Key": api_key()}
     )
     with urllib.request.urlopen(request, timeout=5) as response:
         return json.load(response)
@@ -151,9 +279,14 @@ def print_table(rows: list[tuple]) -> None:
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    add_context_option(parser)
+    parser.add_argument("scenarios", nargs="*", choices=list(EXPECTED))
+    args = parser.parse_args()
+    use_context(args.context)
     rows, failed = [], []
     try:
-        for scenario in sys.argv[1:] or EXPECTED:
+        for scenario in args.scenarios or EXPECTED:
             try:
                 scenario_rows = run_scenario(scenario)
             except AssertionError as e:

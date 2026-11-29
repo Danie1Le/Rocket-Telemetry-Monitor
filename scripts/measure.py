@@ -1,5 +1,7 @@
-"""Measures the numbers in RESULTS.md on the kind cluster from
-scripts/kind-up.sh. Every command writes its raw output to results/<UTC date>/.
+"""Measures the numbers in RESULTS.md (kind by default, any cluster with --context).
+
+The default cluster is the kind cluster from scripts/kind-up.sh; every command takes
+--context to run on another. Every command writes its raw output to results/<UTC date>/.
 
   scale [--steps 5,10,20,40] [--step-seconds 120]
       k6 ramp (load/ramp.js) of batches/s: p95, failures and dropped batches per step, with
@@ -26,8 +28,12 @@ scripts/kind-up.sh. Every command writes its raw output to results/<UTC date>/.
 Queue depth and replicas are sampled every ~3-4 s (SAMPLE_SECONDS plus the two kubectl
 calls), so scale times are +/- ~3-4 s.
 
-k6 runs in Docker (grafana/k6, nothing installed on the host) on kind's Docker network and
-posts to the Gateway's NodePort, so the same command works on Windows, macOS and Linux.
+On kind (the default context, kind-telemetry), k6 runs in Docker (grafana/k6, nothing
+installed on the host) on kind's Docker network and posts to the Gateway's NodePort, so the
+same command works on Windows, macOS and Linux. Any other context (an EKS cluster, say) has no
+kind network to join, so k6 runs in a Pod in the telemetry namespace instead (see ClusterK6)
+and posts to the Gateway's Envoy Service by its in-cluster DNS name. Each results JSON records
+the context, where k6 ran and the URL it posted to under `environment`.
 
 Run from the repo root: uv run --project simulator scripts/measure.py <command> ...
 """
@@ -46,7 +52,19 @@ from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
 
-from e2e import EXPECTED, api_key, kubectl, print_table, run_scenario
+import e2e
+from e2e import (
+    EXPECTED,
+    KIND_CONTEXT,
+    add_context_option,
+    alerts_via,
+    api_key,
+    gateway,
+    kubectl,
+    print_table,
+    run_scenario,
+    use_context,
+)
 
 from simulator.contracts import load_sensors
 from simulator.flight import start_flight
@@ -54,6 +72,10 @@ from simulator.flight import start_flight
 ROOT = Path(__file__).resolve().parents[1]
 K6 = "grafana/k6:2.3.0"
 GATEWAY = "http://telemetry-control-plane:30080"
+# Seconds the k6 Pod may live: a safety net if this script dies before deleting it.
+K6_POD_SECONDS = 6 * 3600
+# A Pod that waits for one of these will never start k6.
+K6_STUCK = {"ErrImagePull", "ImagePullBackOff", "CreateContainerConfigError"}
 SAMPLE_SECONDS = 2
 SETTLE_SECONDS = 600
 FLAT_TOLERANCE = 10  # messages
@@ -154,18 +176,22 @@ def sample(stop: threading.Event, timeline: list) -> None:
             print(f"  sample failed: {e.stderr}", flush=True)
 
 
-def load(script: str, name: str, env: dict, raw=False, during=lambda k6: None):
-    """Waits for an empty queue and one processor replica, runs k6 on load/<script> while
-    sampling, then samples on until that state is back. Returns the output prefix and the
-    run's record."""
-    prefix = new_prefix(name)
-    env = {
-        "FLIGHT_ID": start_flight(int(time.time()), random.Random()).flight_id,
-        **{k: str(v) for k, v in env.items()},
-    }
+def k6_args(prefix: Path, script: str, raw: bool) -> list[str]:
+    """k6's arguments. In Docker and in the Pod alike, /load holds load/*.js and k6 writes
+    its files to /out."""
+    return [
+        "run",
+        f"--summary-export=/out/{prefix.name}-k6-summary.json",
+        *([f"--out=json=/out/{prefix.name}-k6.json.gz"] if raw else []),
+        f"/load/{script}",
+    ]
+
+
+def docker_k6(prefix: Path, script: str, env: dict, raw: bool) -> list[str]:
+    """The docker command that runs k6 on kind's network, writing into results/<date>/."""
     # As the caller's user on Linux, so results/ stays writable; Docker Desktop maps it.
     user = [f"--user={os.getuid()}:{os.getgid()}"] if hasattr(os, "getuid") else []
-    cmd = [
+    return [
         "docker",
         "run",
         "--rm",
@@ -186,11 +212,173 @@ def load(script: str, name: str, env: dict, raw=False, during=lambda k6: None):
         "INGEST_API_KEY",
         *(arg for k, v in env.items() for arg in ("-e", f"{k}={v}")),
         K6,
-        "run",
-        f"--summary-export=/out/{prefix.name}-k6-summary.json",
-        *([f"--out=json=/out/{prefix.name}-k6.json.gz"] if raw else []),
-        f"/load/{script}",
+        *k6_args(prefix, script, raw),
     ]
+
+
+def k6_pod(name: str, args: list[str], env: dict, base_url: str) -> dict:
+    """The Pod that runs k6 in the cluster. load/*.js comes from the ConfigMap of the same
+    name; the API key from the ingest-api-key Secret, so it is in no argv and no record."""
+    # The restricted Pod Security Standard, which the namespace enforces.
+    security = {"allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]}}
+    out = {"name": "out", "mountPath": "/out"}
+    key = {"secretKeyRef": {"name": "ingest-api-key", "key": "key"}}
+    return {
+        "apiVersion": "v1",
+        "kind": "Pod",
+        "metadata": {"name": name, "namespace": e2e.NAMESPACE, "labels": {"app": "k6"}},
+        "spec": {
+            "restartPolicy": "Never",
+            "activeDeadlineSeconds": K6_POD_SECONDS,
+            # The image's user is 12345, so runAsNonRoot holds without a runAsUser.
+            "securityContext": {
+                "runAsNonRoot": True,
+                "seccompProfile": {"type": "RuntimeDefault"},
+            },
+            "containers": [
+                {
+                    "name": "k6",
+                    "image": K6,
+                    "args": args,
+                    "env": [
+                        {"name": "BASE_URL", "value": base_url},
+                        {"name": "SENSORS", "value": json.dumps(load_sensors())},
+                        {"name": "INGEST_API_KEY", "valueFrom": key},
+                        *({"name": k, "value": v} for k, v in env.items()),
+                    ],
+                    "securityContext": security,
+                    # No CPU limit: a throttled k6 would show up as ingest latency.
+                    "resources": {
+                        "requests": {"cpu": "500m", "memory": "256Mi"},
+                        "limits": {"memory": "1Gi"},
+                    },
+                    "volumeMounts": [
+                        {"name": "load", "mountPath": "/load", "readOnly": True},
+                        out,
+                    ],
+                },
+                {
+                    # Keeps /out readable after k6 exits: `kubectl cp` needs a running
+                    # container with tar, which the image's Alpine base has.
+                    "name": "keep",
+                    "image": K6,
+                    "command": ["sleep", str(K6_POD_SECONDS)],
+                    "securityContext": security,
+                    "resources": {
+                        "requests": {"cpu": "10m", "memory": "16Mi"},
+                        "limits": {"cpu": "100m", "memory": "64Mi"},
+                    },
+                    "volumeMounts": [out],
+                },
+            ],
+            "volumes": [
+                {"name": "load", "configMap": {"name": name}},
+                {"name": "out", "emptyDir": {}},
+            ],
+        },
+    }
+
+
+class ClusterK6:
+    """k6 in a Pod in the telemetry namespace, for any context but kind's. It stands in for
+    the docker Popen where load() and chaos's `during` use it: poll(), wait(timeout) and
+    returncode, which is k6's exit code.
+
+    k6 posts to the Gateway's Envoy Service by its in-cluster DNS name, so requests take the
+    same Gateway hop as on kind (see e2e.gateway()). collect() copies k6's log and files into
+    results/<date>/ and delete() removes the Pod and its ConfigMap.
+    """
+
+    def __init__(self, prefix: Path, script: str, env: dict, raw: bool):
+        self.prefix, self.name = prefix, f"k6-{prefix.name}"
+        self.files = [f"{prefix.name}-k6-summary.json"]
+        self.files += [f"{prefix.name}-k6.json.gz"] if raw else []
+        self.returncode = None
+        target = gateway()
+        # <service>.<namespace> resolves through the Pod's DNS search path whatever the
+        # cluster domain. Envoy Gateway derives the Service name from the Gateway's
+        # namespace and name, so it stays the same for as long as the Gateway exists.
+        base_url = f"http://{target['service']}.{target['namespace']}:{target['port']}"
+        self.environment = {
+            "context": e2e.CONTEXT,
+            "k6": "in-cluster",
+            "baseUrl": base_url,
+            "via": target["via"],
+        }
+        self.pod = k6_pod(self.name, k6_args(prefix, script, raw), env, base_url)
+
+    def start(self) -> None:
+        """Creates the ConfigMap and the Pod and waits until k6 runs, so scheduling and the
+        image pull happen before load() starts its clock."""
+        kubectl("create", "configmap", self.name, f"--from-file={ROOT / 'load'}")
+        kubectl("create", "-f", "-", input=json.dumps(self.pod))
+        while self.state() not in ("running", "terminated"):
+            time.sleep(SAMPLE_SECONDS)
+
+    def state(self) -> str | None:
+        """The k6 container's state; sets returncode once it has terminated."""
+        try:
+            pod = json.loads(kubectl("get", "pod", self.name, "-o", "json"))
+        except subprocess.CalledProcessError as e:
+            if "NotFound" in e.stderr:
+                raise SystemExit(f"pod {self.name} is gone") from e
+            print(f"  reading pod {self.name} failed: {e.stderr}", flush=True)
+            return None
+        status = pod["status"]
+        for container in status.get("containerStatuses", []):
+            if container["name"] != "k6":
+                continue
+            state = container["state"]
+            if "terminated" in state:
+                self.returncode = state["terminated"]["exitCode"]
+                return "terminated"
+            if state.get("waiting", {}).get("reason") in K6_STUCK:
+                raise SystemExit(f"pod {self.name} cannot start k6: {state['waiting']}")
+            return next(iter(state), None)
+        if status.get("phase") == "Failed":  # e.g. past activeDeadlineSeconds
+            raise SystemExit(f"pod {self.name} failed: {status.get('reason')}")
+        return None
+
+    def poll(self) -> int | None:
+        if self.returncode is None:
+            self.state()
+        return self.returncode
+
+    def wait(self, timeout: float | None = None) -> int:
+        end = None if timeout is None else time.time() + timeout
+        while self.poll() is None:
+            left = SAMPLE_SECONDS if end is None else end - time.time()
+            if left <= 0:
+                raise subprocess.TimeoutExpired(self.name, timeout)
+            time.sleep(min(SAMPLE_SECONDS, left))
+        return self.returncode
+
+    def collect(self) -> None:
+        """Writes what Docker's mounts and stdout would have: <prefix>-k6.txt and k6's files."""
+        Path(f"{self.prefix}-k6.txt").write_text(kubectl("logs", self.name, "-c", "k6"))
+        for file in self.files:
+            # A relative local path from cwd: kubectl cp reads "C:\..." as a pod named C.
+            source = f"{self.name}:/out/{file}"
+            kubectl("cp", "-c", "keep", source, file, cwd=self.prefix.parent)
+
+    def delete(self) -> None:
+        """Removes the Pod (stopping k6 if it is still running) and its ConfigMap."""
+        for kind in ("pod", "configmap"):
+            try:
+                kubectl("delete", kind, self.name, "--ignore-not-found", "--wait=false")
+            except subprocess.CalledProcessError as e:  # never hide the run's own error
+                print(f"  deleting {kind}/{self.name} failed: {e.stderr}", flush=True)
+
+
+def load(script: str, name: str, env: dict, raw=False, during=lambda k6: None):
+    """Waits for an empty queue and one processor replica, runs k6 on load/<script> while
+    sampling, then samples on until that state is back. Returns the output prefix and the
+    run's record."""
+    prefix = new_prefix(name)
+    env = {
+        "FLIGHT_ID": start_flight(int(time.time()), random.Random()).flight_id,
+        **{k: str(v) for k, v in env.items()},
+    }
     deadline = time.time() + SETTLE_SECONDS
     while not idle(state := observe()):
         if time.time() > deadline:
@@ -206,15 +394,30 @@ def load(script: str, name: str, env: dict, raw=False, during=lambda k6: None):
     k6 = None
     print(f"{name}: k6 {script} {env}", flush=True)
     try:
-        with open(f"{prefix}-k6.txt", "w") as log:
-            k6 = subprocess.Popen(
-                cmd,
-                stdout=log,
-                stderr=subprocess.STDOUT,
-                env=os.environ | {"INGEST_API_KEY": api_key()},
-            )
+        if e2e.CONTEXT == KIND_CONTEXT:
+            environment = {
+                "context": KIND_CONTEXT,
+                "k6": "docker-on-kind",
+                "baseUrl": GATEWAY,
+                "via": "gateway",
+            }
+            with open(f"{prefix}-k6.txt", "w") as log:
+                k6 = subprocess.Popen(
+                    docker_k6(prefix, script, env, raw),
+                    stdout=log,
+                    stderr=subprocess.STDOUT,
+                    env=os.environ | {"INGEST_API_KEY": api_key()},
+                )
+                during(k6)
+                k6.wait()
+        else:
+            k6 = ClusterK6(prefix, script, env, raw)
+            k6.start()
+            start = time.time()  # k6 is running now
+            environment = k6.environment
             during(k6)
             k6.wait()
+            k6.collect()
         end = time.time()
         while time.time() < end + SETTLE_SECONDS:
             last = timeline[-1] if timeline else {"t": 0}
@@ -222,7 +425,9 @@ def load(script: str, name: str, env: dict, raw=False, during=lambda k6: None):
                 break
             time.sleep(SAMPLE_SECONDS)
     finally:
-        if k6 and k6.poll() is None:  # an exception escaped: never leave k6 running
+        if isinstance(k6, ClusterK6):
+            k6.delete()
+        elif k6 and k6.poll() is None:  # an exception escaped: never leave k6 running
             subprocess.run(
                 ["docker", "kill", prefix.name], check=False, capture_output=True
             )
@@ -237,6 +442,7 @@ def load(script: str, name: str, env: dict, raw=False, during=lambda k6: None):
         "start": start,
         "loadEnd": end,
         "timeline": timeline,
+        "environment": environment,
     }
     return prefix, record
 
@@ -365,9 +571,16 @@ def detection(runs: int, scenarios: list[str]) -> int:
                 for stat in (statistics.median, max)
             }
         )
+    environment = {"context": e2e.CONTEXT, "alerts": alerts_via()}
     write(
         Path(f"{new_prefix('detection')}.json"),
-        {"runs": runs, "rows": raw, "failures": failures, "summary": summary},
+        {
+            "runs": runs,
+            "rows": raw,
+            "failures": failures,
+            "summary": summary,
+            "environment": environment,
+        },
     )
     print_table(rows)
     for row in summary:
@@ -474,19 +687,22 @@ def chaos(duration: int, rate: int) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
-    p = commands.add_parser("scale")
+    common = argparse.ArgumentParser(add_help=False)
+    add_context_option(common)
+    p = commands.add_parser("scale", parents=[common])
     p.add_argument("--steps", default="5,10,20,40")
     p.add_argument("--step-seconds", type=int, default=120)
-    p = commands.add_parser("sustained")
+    p = commands.add_parser("sustained", parents=[common])
     p.add_argument("--rate", type=int, required=True)
     p.add_argument("--duration", type=int, default=600)
-    p = commands.add_parser("detection")
+    p = commands.add_parser("detection", parents=[common])
     p.add_argument("--runs", type=int, default=10)
     p.add_argument("scenarios", nargs="*", choices=FAULTS)
-    p = commands.add_parser("chaos")
+    p = commands.add_parser("chaos", parents=[common])
     p.add_argument("--duration", type=int, default=60)
     p.add_argument("--rate", type=int, default=10)
     args = parser.parse_args()
+    use_context(args.context)
     if args.command == "scale":
         return scale(args.steps, args.step_seconds)
     if args.command == "sustained":
