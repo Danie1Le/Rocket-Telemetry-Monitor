@@ -105,7 +105,7 @@ The `readings` table's write usage against its 20 provisioned WCU, with no throt
 | `processor/` | Python. Stores Readings, runs the Rules, records Alerts, publishes to SNS |
 | `contracts/`, `sensors.yaml`, `scenarios/` | Shared config and JSON schemas, no shared code |
 | `k8s/` | Base manifests, `local` (emulators) and `aws` overlays |
-| `terraform/` | `bootstrap` (budgets) and `main` (queues, tables, topics, demo IAM user) |
+| `terraform/` | `bootstrap` (budgets), `main` (queues, tables, topics, demo IAM user) and `eks` (a one-day EKS cluster) |
 | `load/`, `scripts/` | k6 scripts and the scripts below |
 | `docs/adr/`, `docs/runbook.md` | Decisions and the one-time AWS deploy |
 

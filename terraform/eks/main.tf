@@ -1,5 +1,6 @@
 # A short-lived EKS cluster for one run of the stack, destroyed the same day. It uses the queues,
-# tables and topic from terraform/main: apply main first, destroy this first.
+# tables and topic from terraform/main: apply main first. Destroy terraform/eks first, then terraform/main:
+# with main gone, the remote state has no outputs and this stack can no longer plan a destroy.
 #
 # EKS creates some resources outside this state: the node EC2 instances and their EBS root volumes
 # (through the node group's Auto Scaling group), the ENIs of the nodes, pods and control plane, and
@@ -155,6 +156,16 @@ resource "aws_launch_template" "node" {
     http_endpoint               = "enabled"
     http_tokens                 = "required"
     http_put_response_hop_limit = 1
+  }
+
+  # default_tags tag the template only; these tag what it launches, so the cleanup check finds nodes,
+  # volumes and ENIs by Project.
+  dynamic "tag_specifications" {
+    for_each = ["instance", "volume", "network-interface"]
+    content {
+      resource_type = tag_specifications.value
+      tags          = { Project = "telemetry-monitor" }
+    }
   }
 }
 

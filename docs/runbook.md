@@ -69,5 +69,5 @@ Scripts handle steps 6, 7, 11 and 13. The other steps stay manual. Every resourc
 - `scripts/aws-key.sh` refuses to create a key while the demo user already has one: run `scripts/aws-key.sh --delete` first.
 - Run step 11 before step 12: the scripts read the demo user name and the Terraform outputs from the state.
 - `aws.env` is generated and gitignored. Nothing account-specific is committed. To render the overlay offline, copy the sample first: `cp k8s/overlays/aws/aws.env.example k8s/overlays/aws/aws.env`, then `kubectl kustomize k8s/overlays/aws`.
-- The budgets only alert. There is no automatic kill switch, because the Free plan can't bill. They catch mistakes such as an accidental upgrade. If one fires, run destroy.
+- The budgets only alert. There is no automatic kill switch, because the Free plan can't bill. They catch mistakes such as an accidental upgrade. If one fires, read which: `zero-spend` fires on any usage, including usage paid from credits (expected during an EKS run); `credit-burn` means more than $15 of usage has come out of the credits, so destroy anything still running; `one-dollar` means real charges after credits, so run destroy at once. Destroy `terraform/eks` before `terraform/main`.
 - Never leave the stack up across sessions: it is easy to forget it is running.

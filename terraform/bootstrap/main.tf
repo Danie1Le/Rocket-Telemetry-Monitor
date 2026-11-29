@@ -24,14 +24,16 @@ variable "alert_email" {
   type        = string
 }
 
-# Tripwires only: the Free plan cannot bill, so these catch an accidental upgrade.
-# zero-spend leaves credits out, so it fires on the first cent of usage even when credits pay for it.
-# one-dollar nets credits off, so it fires only on charges the credits do not cover; usage paid from
-# credits, such as a day on EKS (terraform/eks), does not trip it.
+# Tripwires: the Free plan cannot bill, so these catch an accidental upgrade and guard the credits.
+# zero-spend: leaves credits out, so it fires on the first cent of usage even when credits pay for it.
+# one-dollar: nets credits off, so it fires only on real charges the credits do not cover.
+# credit-burn: leaves credits out, so it fires once $15 of usage has been paid from credits; a forgotten
+# EKS cluster costs about $6.8 a day, and a single run (terraform/eks) stays well under this.
 resource "aws_budgets_budget" "tripwire" {
   for_each = {
-    "zero-spend" = { limit = "0.01", include_credit = false }
-    "one-dollar" = { limit = "1", include_credit = true }
+    "zero-spend"  = { limit = "0.01", include_credit = false }
+    "one-dollar"  = { limit = "1", include_credit = true }
+    "credit-burn" = { limit = "15", include_credit = false }
   }
 
   name         = "telemetry-monitor-${each.key}"
