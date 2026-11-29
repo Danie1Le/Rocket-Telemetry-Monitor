@@ -10,7 +10,9 @@ class AwsConfigTest {
 
   private final AwsConfig config = new AwsConfig();
 
-  // Real AWS: leaving the provider alone keeps the default chain, which is what picks up IRSA.
+  // Real AWS: leaving the provider alone keeps the default chain, which is what picks up EKS Pod
+  // Identity
+  // (the container credentials provider).
   @Test
   void noEndpointUsesDefaultCredentialsChain() {
     try (var sqs = config.sqsClient("us-east-1", "");
@@ -24,8 +26,11 @@ class AwsConfigTest {
 
   @Test
   void endpointOverrideUsesStaticLocalCredentials() {
-    try (var sqs = config.sqsClient("us-east-1", "http://localhost:9324")) {
+    try (var sqs = config.sqsClient("us-east-1", "http://localhost:9324");
+        var dynamo = config.dynamoDbClient("us-east-1", "http://localhost:8000")) {
       assertThat(sqs.serviceClientConfiguration().credentialsProvider())
+          .isInstanceOf(StaticCredentialsProvider.class);
+      assertThat(dynamo.serviceClientConfiguration().credentialsProvider())
           .isInstanceOf(StaticCredentialsProvider.class);
     }
   }
