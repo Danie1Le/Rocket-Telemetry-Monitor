@@ -1,7 +1,8 @@
 """Measures the numbers in RESULTS.md (kind by default, any cluster with --context).
 
-The default cluster is the kind cluster from scripts/kind-up.sh; every command takes
---context to run on another. Every command writes its raw output to results/<UTC date>/.
+The default cluster is the kind cluster from scripts/kind-up.sh; --context before the
+command runs it on another (`measure.py --context eks-telemetry sustained --rate 3`). Every
+command writes its raw output to results/<UTC date>/.
 
   scale [--steps 5,10,20,40] [--step-seconds 120]
       k6 ramp (load/ramp.js) of batches/s: p95, failures and dropped batches per step, with
@@ -33,9 +34,13 @@ installed on the host) on kind's Docker network and posts to the Gateway's NodeP
 same command works on Windows, macOS and Linux. Any other context (an EKS cluster, say) has no
 kind network to join, so k6 runs in a Pod in the telemetry namespace instead (see ClusterK6)
 and posts to the Gateway's Envoy Service by its in-cluster DNS name. Each results JSON records
-the context, where k6 ran and the URL it posted to under `environment`.
+the context, where k6 ran (and, in a Pod, its node and ingest's nodes) and the URL it posted
+to under `environment`. Queue samples start once k6 runs, so a Pod's scheduling and image pull
+are not part of the load window, and `loadEnd` is taken when k6 exits, before its files are
+copied out.
 
-Run from the repo root: uv run --project simulator scripts/measure.py <command> ...
+Run from the repo root:
+  uv run --project simulator scripts/measure.py [--context C] <command> ...
 """
 
 import argparse
@@ -76,6 +81,10 @@ GATEWAY = "http://telemetry-control-plane:30080"
 K6_POD_SECONDS = 6 * 3600
 # A Pod that waits for one of these will never start k6.
 K6_STUCK = {"ErrImagePull", "ImagePullBackOff", "CreateContainerConfigError"}
+# Seconds the k6 Pod may take to schedule, pull its image and start k6. An unschedulable
+# Pod (say, Insufficient cpu) stays Pending forever, and activeDeadlineSeconds only counts
+# once a kubelet has accepted it.
+K6_START_SECONDS = 300
 SAMPLE_SECONDS = 2
 SETTLE_SECONDS = 600
 FLAT_TOLERANCE = 10  # messages
@@ -230,6 +239,21 @@ def k6_pod(name: str, args: list[str], env: dict, base_url: str) -> dict:
         "spec": {
             "restartPolicy": "Never",
             "activeDeadlineSeconds": K6_POD_SECONDS,
+            # Preferably away from ingest, so k6's CPU does not compete with what it
+            # measures. Preferred, not required: a 2-node cluster still schedules it.
+            "affinity": {
+                "podAntiAffinity": {
+                    "preferredDuringSchedulingIgnoredDuringExecution": [
+                        {
+                            "weight": 100,
+                            "podAffinityTerm": {
+                                "labelSelector": {"matchLabels": {"app": "ingest"}},
+                                "topologyKey": "kubernetes.io/hostname",
+                            },
+                        }
+                    ]
+                }
+            },
             # The image's user is 12345, so runAsNonRoot holds without a runAsUser.
             "securityContext": {
                 "runAsNonRoot": True,
@@ -285,15 +309,17 @@ class ClusterK6:
     returncode, which is k6's exit code.
 
     k6 posts to the Gateway's Envoy Service by its in-cluster DNS name, so requests take the
-    same Gateway hop as on kind (see e2e.gateway()). collect() copies k6's log and files into
-    results/<date>/ and delete() removes the Pod and its ConfigMap.
+    same Gateway hop as on kind (e2e.gateway() fails rather than fall back to ingest).
+    collect() copies k6's log and files into results/<date>/ and delete() removes the Pod
+    and its ConfigMap. `reason` is the k6 container's termination reason (Completed, Error,
+    OOMKilled), also kept as environment["k6Reason"].
     """
 
     def __init__(self, prefix: Path, script: str, env: dict, raw: bool):
         self.prefix, self.name = prefix, f"k6-{prefix.name}"
         self.files = [f"{prefix.name}-k6-summary.json"]
         self.files += [f"{prefix.name}-k6.json.gz"] if raw else []
-        self.returncode = None
+        self.returncode = self.reason = None
         target = gateway()
         # <service>.<namespace> resolves through the Pod's DNS search path whatever the
         # cluster domain. Envoy Gateway derives the Service name from the Gateway's
@@ -303,17 +329,33 @@ class ClusterK6:
             "context": e2e.CONTEXT,
             "k6": "in-cluster",
             "baseUrl": base_url,
-            "via": target["via"],
+            "via": "gateway",
         }
         self.pod = k6_pod(self.name, k6_args(prefix, script, raw), env, base_url)
 
     def start(self) -> None:
         """Creates the ConfigMap and the Pod and waits until k6 runs, so scheduling and the
-        image pull happen before load() starts its clock."""
+        image pull happen before load() starts its clock. Fails after K6_START_SECONDS with
+        the Pod's conditions (e.g. Unschedulable: Insufficient cpu). Records the node k6 runs
+        on and ingest's nodes, so a row shows whether k6 shared a node with ingest."""
         kubectl("create", "configmap", self.name, f"--from-file={ROOT / 'load'}")
         kubectl("create", "-f", "-", input=json.dumps(self.pod))
+        deadline = time.time() + K6_START_SECONDS
         while self.state() not in ("running", "terminated"):
+            if time.time() > deadline:
+                conditions = kubectl(
+                    "get", "pod", self.name, "-o", "jsonpath={.status.conditions}"
+                )
+                raise SystemExit(
+                    f"pod {self.name} not running after {K6_START_SECONDS}s: {conditions}"
+                )
             time.sleep(SAMPLE_SECONDS)
+        node = kubectl("get", "pod", self.name, "-o", "jsonpath={.spec.nodeName}")
+        ingest = kubectl(
+            "get", "pods", "-l", "app=ingest", "-o", "jsonpath={..nodeName}"
+        )
+        self.environment["node"] = node
+        self.environment["ingestNodes"] = sorted(set(ingest.split()))
 
     def state(self) -> str | None:
         """The k6 container's state; sets returncode once it has terminated."""
@@ -330,6 +372,8 @@ class ClusterK6:
                 continue
             state = container["state"]
             if "terminated" in state:
+                self.reason = state["terminated"].get("reason")
+                self.environment["k6Reason"] = self.reason
                 self.returncode = state["terminated"]["exitCode"]
                 return "terminated"
             if state.get("waiting", {}).get("reason") in K6_STUCK:
@@ -389,12 +433,12 @@ def load(script: str, name: str, env: dict, raw=False, during=lambda k6: None):
         time.sleep(SAMPLE_SECONDS)
     timeline, stop = [], threading.Event()
     sampler = threading.Thread(target=sample, args=(stop, timeline))
-    sampler.start()
-    start = time.time()
     k6 = None
     print(f"{name}: k6 {script} {env}", flush=True)
     try:
         if e2e.CONTEXT == KIND_CONTEXT:
+            sampler.start()
+            start = time.time()
             environment = {
                 "context": KIND_CONTEXT,
                 "k6": "docker-on-kind",
@@ -410,15 +454,21 @@ def load(script: str, name: str, env: dict, raw=False, during=lambda k6: None):
                 )
                 during(k6)
                 k6.wait()
+            end = time.time()
         else:
             k6 = ClusterK6(prefix, script, env, raw)
             k6.start()
-            start = time.time()  # k6 is running now
+            # Sampling starts once k6 runs: idle samples taken while the Pod was scheduled
+            # and its image pulled would otherwise land in sustained's first minute.
+            sampler.start()
+            start = time.time()
             environment = k6.environment
             during(k6)
             k6.wait()
+            end = time.time()  # before collect(): copying k6's files out is not load
+            if k6.returncode != 0:
+                print(f"k6 terminated: {k6.reason} (exit {k6.returncode})", flush=True)
             k6.collect()
-        end = time.time()
         while time.time() < end + SETTLE_SECONDS:
             last = timeline[-1] if timeline else {"t": 0}
             if last["t"] > end and idle(last):
@@ -433,7 +483,8 @@ def load(script: str, name: str, env: dict, raw=False, during=lambda k6: None):
             )
             k6.wait()
         stop.set()
-        sampler.join()
+        if sampler.is_alive():  # never started if k6 never ran
+            sampler.join()
     record = {
         "script": script,
         "env": env,
@@ -509,7 +560,10 @@ def sustained(rate: int, duration: int) -> int:
     prefix, record = load(
         "sustained.js", "sustained", {"RATE": rate, "DURATION": f"{duration}s"}
     )
-    timeline = [s for s in record["timeline"] if s["t"] <= record["loadEnd"]]
+    # Only the load window: no sample from before k6 ran, nor from the drain after.
+    timeline = [
+        s for s in record["timeline"] if record["start"] <= s["t"] <= record["loadEnd"]
+    ]
     queue = [s["queue"] for s in timeline]
     first = [s["queue"] for s in timeline if s["t"] < record["start"] + 60]
     last = [s["queue"] for s in timeline if s["t"] > record["loadEnd"] - 60]
@@ -686,19 +740,19 @@ def chaos(duration: int, rate: int) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    # Global, before the command: the context selects the cluster for every command.
+    add_context_option(parser)
     commands = parser.add_subparsers(dest="command", required=True)
-    common = argparse.ArgumentParser(add_help=False)
-    add_context_option(common)
-    p = commands.add_parser("scale", parents=[common])
+    p = commands.add_parser("scale")
     p.add_argument("--steps", default="5,10,20,40")
     p.add_argument("--step-seconds", type=int, default=120)
-    p = commands.add_parser("sustained", parents=[common])
+    p = commands.add_parser("sustained")
     p.add_argument("--rate", type=int, required=True)
     p.add_argument("--duration", type=int, default=600)
-    p = commands.add_parser("detection", parents=[common])
+    p = commands.add_parser("detection")
     p.add_argument("--runs", type=int, default=10)
     p.add_argument("scenarios", nargs="*", choices=FAULTS)
-    p = commands.add_parser("chaos", parents=[common])
+    p = commands.add_parser("chaos")
     p.add_argument("--duration", type=int, default=60)
     p.add_argument("--rate", type=int, default=10)
     args = parser.parse_args()

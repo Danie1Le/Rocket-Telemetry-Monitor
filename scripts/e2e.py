@@ -10,7 +10,9 @@ machine's clock: on Docker Desktop that can run a second or two behind the clust
 
 On kind, GET /alerts goes to localhost:8080, which k8s/kind.yaml maps to the Gateway's
 NodePort. Any other context has no such mapping, so the script runs `kubectl port-forward` to
-the Gateway's Envoy Service (see gateway()) and polls through that.
+the Gateway's Envoy Service (see gateway()) and polls through that. Through a port-forward,
+`appeared` also includes the tunnel's latency through the API server (tens to hundreds of ms,
+well under the 1 s poll).
 
 Run from the repo root: uv run --project simulator scripts/e2e.py [--context C] [scenario ...]
 """
@@ -45,6 +47,10 @@ GATEWAY_LABELS = (
     "gateway.envoyproxy.io/owning-gateway-name=telemetry,"
     f"gateway.envoyproxy.io/owning-gateway-namespace={NAMESPACE}"
 )
+# Seconds gateway() waits for the Envoy Service to have a ready endpoint, e.g. right after
+# the cluster comes up or while Envoy rolls, before it fails.
+GATEWAY_WAIT_SECONDS = 60
+GATEWAY_POLL_SECONDS = 5
 SCENARIOS = Path(__file__).resolve().parents[1] / "scenarios"
 # Seconds from a fault's start until its alert must be readable, and how long after the last
 # fault ends a late alert is still awaited. The rules alone take up to 13 s (drift: rolling
@@ -101,10 +107,8 @@ def kubectl(*args: str, namespace: str | None = NAMESPACE, **kwargs) -> str:
     ).stdout
 
 
-@cache
-def gateway() -> dict:
-    """The in-cluster Service in front of ingest: the Gateway's Envoy Service when it has a
-    ready endpoint, else ingest's own Service (bypassing the Gateway). `via` says which."""
+def ready_gateway() -> dict | None:
+    """The Gateway's Envoy Service if one has a ready endpoint, else None."""
     found = kubectl(
         "get", "services", "-A", "-l", GATEWAY_LABELS, "-o", "json", namespace=None
     )
@@ -119,17 +123,26 @@ def gateway() -> dict:
         ]
         if any(e.get("conditions", {}).get("ready") for e in endpoints):
             port = service["spec"]["ports"][0]["port"]
-            return {
-                "via": "gateway",
-                "namespace": namespace,
-                "service": name,
-                "port": port,
-            }
-    print(
-        "no ready Envoy Service for Gateway telemetry: going to ingest directly",
-        flush=True,
-    )
-    return {"via": "ingest", "namespace": NAMESPACE, "service": "ingest", "port": 8080}
+            return {"namespace": namespace, "service": name, "port": port}
+    return None
+
+
+@cache
+def gateway() -> dict:
+    """The Gateway's Envoy Service (namespace, service, port), waiting up to
+    GATEWAY_WAIT_SECONDS for a ready endpoint. There is no fallback to ingest's own Service:
+    a run that skipped the Gateway would measure a different path."""
+    deadline = time.time() + GATEWAY_WAIT_SECONDS
+    while (target := ready_gateway()) is None:
+        if time.time() > deadline:
+            raise SystemExit(
+                f"no ready Envoy Service for Gateway telemetry after "
+                f"{GATEWAY_WAIT_SECONDS}s (labels {GATEWAY_LABELS}): is Envoy Gateway "
+                "installed and the Gateway Programmed?"
+            )
+        print("waiting for a ready Envoy Service for Gateway telemetry", flush=True)
+        time.sleep(GATEWAY_POLL_SECONDS)
+    return target
 
 
 def drain(stream) -> None:
@@ -158,17 +171,21 @@ def alerts_url() -> str:
                 namespace=target["namespace"],
             ),
             stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
+            stderr=subprocess.STDOUT,
             text=True,
         )
         atexit.register(forward.terminate)
         # "Forwarding from 127.0.0.1:54321 -> 10080", then the same for [::1].
-        port = None
+        port, output = None, []
         for line in forward.stdout:
             if port := re.search(r"127\.0\.0\.1:(\d+)", line):
                 break
-        if not port:  # kubectl exited without forwarding
-            raise SystemExit(f"kubectl port-forward to {target['service']} failed")
+            output.append(line.strip())
+        if not port:  # kubectl exited without forwarding: say why
+            raise SystemExit(
+                f"kubectl port-forward to {target['service']} failed: "
+                + (" | ".join(line for line in output if line) or "no output")
+            )
         # It prints a line per connection: keep reading so the pipe never fills and blocks it.
         threading.Thread(target=drain, args=(forward.stdout,), daemon=True).start()
         forward_url = f"http://127.0.0.1:{port[1]}/alerts?flightId="
@@ -179,7 +196,8 @@ def alerts_via() -> str:
     """How GET /alerts is reached, for the results JSON."""
     if CONTEXT == KIND_CONTEXT:
         return "kind host port 8080 -> Gateway NodePort"
-    return f"kubectl port-forward -> {gateway()['via']}"
+    target = gateway()
+    return f"kubectl port-forward -> svc/{target['service']} -n {target['namespace']}"
 
 
 @cache
