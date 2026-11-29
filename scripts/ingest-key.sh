@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Creates the Kubernetes Secret ingest-api-key: the shared key every ingest client sends in X-Api-Key.
-# Generated once; re-runs keep the existing key. Called by scripts/kind-up.sh and scripts/aws-up.sh.
+# Generated once; re-runs keep the existing key. Called by scripts/kind-up.sh, scripts/aws-up.sh and scripts/eks-up.sh.
 # The key goes through a pipe only: never to disk, stdout or a command line.
+# Usage: scripts/ingest-key.sh [kube-context]   (default kind-telemetry)
 set -euo pipefail
 
-k() { kubectl --context kind-telemetry "$@"; }
+context=${1:-kind-telemetry}
+k() { kubectl --context "$context" "$@"; }
 # 32 random bytes as hex. Discarded if the Secret already exists.
 key=$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')
 # Create first and treat AlreadyExists as success: a `get` first would hide real errors (wrong
