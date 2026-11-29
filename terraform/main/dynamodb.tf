@@ -1,9 +1,13 @@
-# Provisioned with no auto scaling: 25 RCU/WCU is the always-free ceiling across both tables.
+locals {
+  provisioned = var.dynamodb_billing_mode == "PROVISIONED"
+}
+
+# By default provisioned with no auto scaling: 25 RCU/WCU is the always-free ceiling across both tables.
 resource "aws_dynamodb_table" "readings" {
   name           = "readings"
-  billing_mode   = "PROVISIONED"
-  read_capacity  = 20
-  write_capacity = 20
+  billing_mode   = var.dynamodb_billing_mode
+  read_capacity  = local.provisioned ? 20 : null
+  write_capacity = local.provisioned ? 20 : null
   hash_key       = "sensorId"
   range_key      = "second"
 
@@ -25,9 +29,9 @@ resource "aws_dynamodb_table" "readings" {
 
 resource "aws_dynamodb_table" "alerts" {
   name           = "alerts"
-  billing_mode   = "PROVISIONED"
-  read_capacity  = 5
-  write_capacity = 5
+  billing_mode   = var.dynamodb_billing_mode
+  read_capacity  = local.provisioned ? 5 : null
+  write_capacity = local.provisioned ? 5 : null
   hash_key       = "flightId"
   range_key      = "alertKey"
 
