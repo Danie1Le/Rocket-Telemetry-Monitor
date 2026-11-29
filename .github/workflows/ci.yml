@@ -110,6 +110,8 @@ jobs:
       - run: terraform -chdir=terraform/bootstrap validate
       - run: terraform -chdir=terraform/main init -backend=false -input=false
       - run: terraform -chdir=terraform/main validate
+      - run: terraform -chdir=terraform/eks init -backend=false -input=false
+      - run: terraform -chdir=terraform/eks validate
       - uses: terraform-linters/setup-tflint@v6.3.2
       # The aws ruleset is fetched from GitHub on init; an absolute config path is needed for --recursive.
       - run: tflint --init --config="$PWD/.tflint.hcl"
