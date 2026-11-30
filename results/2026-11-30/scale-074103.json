@@ -1,0 +1,707 @@
+{
+  "script": "ramp.js",
+  "env": {
+    "FLIGHT_ID": "20261130T074103Z-4e04",
+    "STEPS": "5,10,20,40,80",
+    "STEP_SECONDS": "120"
+  },
+  "k6": "grafana/k6:2.3.0",
+  "k6Exit": 0,
+  "start": 1796024484.9045,
+  "loadEnd": 1796025079.2259014,
+  "timeline": [
+    {
+      "t": 1796024492.6291912,
+      "queue": 0,
+      "dlq": 0,
+      "desired": 1,
+      "ready": 1
+    },
+    {
+      "t": 1796024500.241598,
+      "queue": 2,
+      "dlq": 0,
+      "desired": 1,
+      "ready": 1
+    },
+    {
+      "t": 1796024507.9423885,
+      "queue": 4,
+      "dlq": 0,
+      "desired": 1,
+      "ready": 1
+    },
+    {
+      "t": 1796024516.2278643,
+      "queue": 0,
+      "dlq": 0,
+      "desired": 1,
+      "ready": 1
+    },
+    {
+      "t": 1796024524.2302494,
+      "queue": 0,
+      "dlq": 0,
+      "desired": 1,
+      "ready": 1
+    },
+    {
+      "t": 1796024531.7443068,
+      "queue": 0,
+      "dlq": 0,
+      "desired": 1,
+      "ready": 1
+    },
+    {
+      "t": 1796024539.5293312,
+      "queue": 2,
+      "dlq": 0,
+      "desired": 1,
+      "ready": 1
+    },
+    {
+      "t": 1796024547.2452853,
+      "queue": 2,
+      "dlq": 0,
+      "desired": 1,
+      "ready": 1
+    },
+    {
+      "t": 1796024555.2518353,
+      "queue": 0,
+      "dlq": 0,
+      "desired": 1,
+      "ready": 1
+    },
+    {
+      "t": 1796024562.9422476,
+      "queue": 3,
+      "dlq": 0,
+      "desired": 1,
+      "ready": 1
+    },
+    {
+      "t": 1796024570.9411612,
+      "queue": 1,
+      "dlq": 0,
+      "desired": 1,
+      "ready": 1
+    },
+    {
+      "t": 1796024578.5295382,
+      "queue": 4,
+      "dlq": 0,
+      "desired": 1,
+      "ready": 1
+    },
+    {
+      "t": 1796024586.6442893,
+      "queue": 3,
+      "dlq": 0,
+      "desired": 1,
+      "ready": 1
+    },
+    {
+      "t": 1796024594.2538693,
+      "queue": 0,
+      "dlq": 0,
+      "desired": 1,
+      "ready": 1
+    },
+    {
+      "t": 1796024602.2456837,
+      "queue": 2,
+      "dlq": 0,
+      "desired": 1,
+      "ready": 1
+    },
+    {
+      "t": 1796024610.532282,
+      "queue": 4,
+      "dlq": 0,
+      "desired": 1,
+      "ready": 1
+    },
+    {
+      "t": 1796024618.93714,
+      "queue": 4,
+      "dlq": 0,
+      "desired": 1,
+      "ready": 1
+    },
+    {
+      "t": 1796024627.0495875,
+      "queue": 1,
+      "dlq": 0,
+      "desired": 1,
+      "ready": 1
+    },
+    {
+      "t": 1796024635.0418448,
+      "queue": 9,
+      "dlq": 0,
+      "desired": 1,
+      "ready": 1
+    },
+    {
+      "t": 1796024644.2282445,
+      "queue": 45,
+      "dlq": 0,
+      "desired": 1,
+      "ready": 1
+    },
+    {
+      "t": 1796024652.1319027,
+      "queue": 1,
+      "dlq": 0,
+      "desired": 1,
+      "ready": 1
+    },
+    {
+      "t": 1796024660.4386835,
+      "queue": 16,
+      "dlq": 0,
+      "desired": 1,
+      "ready": 1
+    },
+    {
+      "t": 1796024668.4606605,
+      "queue": 13,
+      "dlq": 0,
+      "desired": 1,
+      "ready": 1
+    },
+    {
+      "t": 1796024676.4402058,
+      "queue": 17,
+      "dlq": 0,
+      "desired": 1,
+      "ready": 1
+    },
+    {
+      "t": 1796024685.3368058,
+      "queue": 8,
+      "dlq": 0,
+      "desired": 1,
+      "ready": 1
+    },
+    {
+      "t": 1796024695.13959,
+      "queue": 15,
+      "dlq": 0,
+      "desired": 1,
+      "ready": 1
+    },
+    {
+      "t": 1796024703.526475,
+      "queue": 13,
+      "dlq": 0,
+      "desired": 1,
+      "ready": 1
+    },
+    {
+      "t": 1796024712.2618165,
+      "queue": 14,
+      "dlq": 0,
+      "desired": 1,
+      "ready": 1
+    },
+    {
+      "t": 1796024724.7537565,
+      "queue": 14,
+      "dlq": 0,
+      "desired": 1,
+      "ready": 1
+    },
+    {
+      "t": 1796024733.136366,
+      "queue": 0,
+      "dlq": 0,
+      "desired": 1,
+      "ready": 1
+    },
+    {
+      "t": 1796024742.5444438,
+      "queue": 51,
+      "dlq": 0,
+      "desired": 1,
+      "ready": 1
+    },
+    {
+      "t": 1796024751.23297,
+      "queue": 17,
+      "dlq": 0,
+      "desired": 1,
+      "ready": 1
+    },
+    {
+      "t": 1796024759.8372824,
+      "queue": 37,
+      "dlq": 0,
+      "desired": 1,
+      "ready": 1
+    },
+    {
+      "t": 1796024768.438204,
+      "queue": 8,
+      "dlq": 0,
+      "desired": 2,
+      "ready": 1
+    },
+    {
+      "t": 1796024777.7471168,
+      "queue": 69,
+      "dlq": 0,
+      "desired": 2,
+      "ready": 2
+    },
+    {
+      "t": 1796024787.1343472,
+      "queue": 132,
+      "dlq": 0,
+      "desired": 2,
+      "ready": 2
+    },
+    {
+      "t": 1796024795.9310946,
+      "queue": 152,
+      "dlq": 0,
+      "desired": 2,
+      "ready": 2
+    },
+    {
+      "t": 1796024805.2429237,
+      "queue": 164,
+      "dlq": 0,
+      "desired": 2,
+      "ready": 2
+    },
+    {
+      "t": 1796024813.7341545,
+      "queue": 176,
+      "dlq": 0,
+      "desired": 2,
+      "ready": 2
+    },
+    {
+      "t": 1796024822.6410708,
+      "queue": 151,
+      "dlq": 0,
+      "desired": 2,
+      "ready": 2
+    },
+    {
+      "t": 1796024833.5405722,
+      "queue": 123,
+      "dlq": 0,
+      "desired": 2,
+      "ready": 2
+    },
+    {
+      "t": 1796024842.335223,
+      "queue": 119,
+      "dlq": 0,
+      "desired": 2,
+      "ready": 2
+    },
+    {
+      "t": 1796024850.8280103,
+      "queue": 119,
+      "dlq": 0,
+      "desired": 2,
+      "ready": 2
+    },
+    {
+      "t": 1796024859.4403934,
+      "queue": 185,
+      "dlq": 0,
+      "desired": 2,
+      "ready": 2
+    },
+    {
+      "t": 1796024868.2435088,
+      "queue": 330,
+      "dlq": 0,
+      "desired": 2,
+      "ready": 2
+    },
+    {
+      "t": 1796024876.7245612,
+      "queue": 341,
+      "dlq": 0,
+      "desired": 2,
+      "ready": 2
+    },
+    {
+      "t": 1796024887.7378175,
+      "queue": 759,
+      "dlq": 0,
+      "desired": 5,
+      "ready": 2
+    },
+    {
+      "t": 1796024896.2478783,
+      "queue": 392,
+      "dlq": 0,
+      "desired": 5,
+      "ready": 5
+    },
+    {
+      "t": 1796024904.753634,
+      "queue": 218,
+      "dlq": 0,
+      "desired": 5,
+      "ready": 5
+    },
+    {
+      "t": 1796024913.6621904,
+      "queue": 602,
+      "dlq": 0,
+      "desired": 5,
+      "ready": 5
+    },
+    {
+      "t": 1796024922.437648,
+      "queue": 615,
+      "dlq": 0,
+      "desired": 5,
+      "ready": 5
+    },
+    {
+      "t": 1796024931.338827,
+      "queue": 566,
+      "dlq": 0,
+      "desired": 5,
+      "ready": 5
+    },
+    {
+      "t": 1796024940.2227387,
+      "queue": 552,
+      "dlq": 0,
+      "desired": 5,
+      "ready": 5
+    },
+    {
+      "t": 1796024949.052894,
+      "queue": 484,
+      "dlq": 0,
+      "desired": 5,
+      "ready": 5
+    },
+    {
+      "t": 1796024957.7620916,
+      "queue": 407,
+      "dlq": 0,
+      "desired": 5,
+      "ready": 5
+    },
+    {
+      "t": 1796024966.3624554,
+      "queue": 315,
+      "dlq": 0,
+      "desired": 5,
+      "ready": 5
+    },
+    {
+      "t": 1796024974.9498396,
+      "queue": 514,
+      "dlq": 0,
+      "desired": 5,
+      "ready": 5
+    },
+    {
+      "t": 1796024983.573926,
+      "queue": 751,
+      "dlq": 0,
+      "desired": 5,
+      "ready": 5
+    },
+    {
+      "t": 1796024992.3454587,
+      "queue": 1167,
+      "dlq": 0,
+      "desired": 5,
+      "ready": 5
+    },
+    {
+      "t": 1796025000.943952,
+      "queue": 1139,
+      "dlq": 0,
+      "desired": 5,
+      "ready": 5
+    },
+    {
+      "t": 1796025009.949996,
+      "queue": 1662,
+      "dlq": 0,
+      "desired": 5,
+      "ready": 5
+    },
+    {
+      "t": 1796025021.3927777,
+      "queue": 2700,
+      "dlq": 0,
+      "desired": 5,
+      "ready": 5
+    },
+    {
+      "t": 1796025033.682675,
+      "queue": 3041,
+      "dlq": 0,
+      "desired": 5,
+      "ready": 5
+    },
+    {
+      "t": 1796025045.1860175,
+      "queue": 2446,
+      "dlq": 0,
+      "desired": 5,
+      "ready": 5
+    },
+    {
+      "t": 1796025054.8080313,
+      "queue": 3041,
+      "dlq": 0,
+      "desired": 5,
+      "ready": 5
+    },
+    {
+      "t": 1796025063.330705,
+      "queue": 2700,
+      "dlq": 0,
+      "desired": 5,
+      "ready": 5
+    },
+    {
+      "t": 1796025072.160204,
+      "queue": 2640,
+      "dlq": 0,
+      "desired": 5,
+      "ready": 5
+    },
+    {
+      "t": 1796025081.1624703,
+      "queue": 3511,
+      "dlq": 0,
+      "desired": 5,
+      "ready": 5
+    },
+    {
+      "t": 1796025089.8470507,
+      "queue": 4662,
+      "dlq": 0,
+      "desired": 5,
+      "ready": 5
+    },
+    {
+      "t": 1796025098.5290496,
+      "queue": 4044,
+      "dlq": 0,
+      "desired": 5,
+      "ready": 5
+    },
+    {
+      "t": 1796025107.3523664,
+      "queue": 4554,
+      "dlq": 0,
+      "desired": 5,
+      "ready": 5
+    },
+    {
+      "t": 1796025115.9724185,
+      "queue": 4044,
+      "dlq": 0,
+      "desired": 5,
+      "ready": 5
+    },
+    {
+      "t": 1796025124.937994,
+      "queue": 3091,
+      "dlq": 0,
+      "desired": 5,
+      "ready": 5
+    },
+    {
+      "t": 1796025133.9478104,
+      "queue": 3004,
+      "dlq": 0,
+      "desired": 5,
+      "ready": 5
+    },
+    {
+      "t": 1796025142.8319004,
+      "queue": 2886,
+      "dlq": 0,
+      "desired": 5,
+      "ready": 5
+    },
+    {
+      "t": 1796025151.4343188,
+      "queue": 1886,
+      "dlq": 0,
+      "desired": 5,
+      "ready": 5
+    },
+    {
+      "t": 1796025160.6287673,
+      "queue": 1174,
+      "dlq": 0,
+      "desired": 5,
+      "ready": 5
+    },
+    {
+      "t": 1796025169.439299,
+      "queue": 3252,
+      "dlq": 0,
+      "desired": 5,
+      "ready": 5
+    },
+    {
+      "t": 1796025178.556515,
+      "queue": 1134,
+      "dlq": 0,
+      "desired": 5,
+      "ready": 5
+    },
+    {
+      "t": 1796025187.3619823,
+      "queue": 2242,
+      "dlq": 0,
+      "desired": 5,
+      "ready": 5
+    },
+    {
+      "t": 1796025194.069626,
+      "queue": 1174,
+      "dlq": 0,
+      "desired": 5,
+      "ready": 5
+    },
+    {
+      "t": 1796025200.8448217,
+      "queue": 362,
+      "dlq": 0,
+      "desired": 5,
+      "ready": 5
+    },
+    {
+      "t": 1796025207.56162,
+      "queue": 1,
+      "dlq": 0,
+      "desired": 5,
+      "ready": 5
+    },
+    {
+      "t": 1796025215.3346655,
+      "queue": 0,
+      "dlq": 0,
+      "desired": 5,
+      "ready": 5
+    },
+    {
+      "t": 1796025221.8282826,
+      "queue": 0,
+      "dlq": 0,
+      "desired": 5,
+      "ready": 5
+    },
+    {
+      "t": 1796025228.4403653,
+      "queue": 0,
+      "dlq": 0,
+      "desired": 5,
+      "ready": 5
+    },
+    {
+      "t": 1796025235.1338995,
+      "queue": 0,
+      "dlq": 0,
+      "desired": 5,
+      "ready": 5
+    },
+    {
+      "t": 1796025241.6713903,
+      "queue": 0,
+      "dlq": 0,
+      "desired": 5,
+      "ready": 5
+    },
+    {
+      "t": 1796025248.6382442,
+      "queue": 0,
+      "dlq": 0,
+      "desired": 2,
+      "ready": 2
+    },
+    {
+      "t": 1796025255.1739502,
+      "queue": 0,
+      "dlq": 0,
+      "desired": 2,
+      "ready": 2
+    },
+    {
+      "t": 1796025262.132258,
+      "queue": 0,
+      "dlq": 0,
+      "desired": 1,
+      "ready": 1
+    },
+    {
+      "t": 1796025269.2483964,
+      "queue": 1,
+      "dlq": 0,
+      "desired": 1,
+      "ready": 1
+    }
+  ],
+  "environment": {
+    "context": "eks-telemetry",
+    "k6": "in-cluster",
+    "baseUrl": "http://envoy-telemetry-telemetry-6d806620.envoy-gateway-system:80",
+    "via": "gateway",
+    "node": "ip-10-0-0-180.us-east-2.compute.internal",
+    "ingestNodes": [
+      "ip-10-0-1-214.us-east-2.compute.internal"
+    ],
+    "k6Reason": "Completed"
+  },
+  "steps": [
+    {
+      "batchesPerSecond": 5,
+      "p95Ms": 16.5,
+      "failed": 0,
+      "dropped": 0
+    },
+    {
+      "batchesPerSecond": 10,
+      "p95Ms": 13.5,
+      "failed": 0,
+      "dropped": 0
+    },
+    {
+      "batchesPerSecond": 20,
+      "p95Ms": 13.1,
+      "failed": 0,
+      "dropped": 0
+    },
+    {
+      "batchesPerSecond": 40,
+      "p95Ms": 12.8,
+      "failed": 0,
+      "dropped": 0
+    },
+    {
+      "batchesPerSecond": 80,
+      "p95Ms": 11.7,
+      "failed": 0,
+      "dropped": 0
+    }
+  ],
+  "scaling": {
+    "queueTarget": 100,
+    "maxReady": 5,
+    "scaleUpSeconds": 0.0,
+    "scaleDownSeconds": 46.8
+  }
+}

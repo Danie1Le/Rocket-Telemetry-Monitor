@@ -12,6 +12,8 @@ case "${1:-}" in
   *) echo "unknown argument: $1 (see --help)" >&2; exit 2 ;;
 esac
 command -v aws >/dev/null || { echo "aws not found" >&2; exit 1; }
+# Git Bash on Windows rewrites arguments that look like paths (/aws/eks/ becomes C:/Program Files/Git/aws/eks/).
+export MSYS_NO_PATHCONV=1
 
 # Fixed name from terraform/main/iam.tf; Terraform outputs are gone after destroy.
 user=telemetry-monitor-demo
