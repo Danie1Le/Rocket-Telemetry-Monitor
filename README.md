@@ -5,6 +5,10 @@
 
 Telemetry Monitor is a small streaming pipeline that watches telemetry from a simulated launch vehicle and raises Alerts when it detects anomalies.
 
+[![A 22-second video of the EKS run: a chamber_temp spike raising an Alert, the pipeline, 2,000 readings/s at 11.27 ms p95, chaos with 21 processor pods force-deleted and 15,005 / 15,005 stored readings items, and detection times per fault.](docs/img/demo.jpg)](docs/img/demo.mp4)
+
+The video shows the EKS run of 2026-11-30 (click to play). Every number in it comes from the [EKS rows in RESULTS.md](RESULTS.md#eks-note).
+
 The simulator posts sensor Readings over HTTP. An ingest service (Java) validates them and queues them on SQS. A processor (Python) stores them in DynamoDB, runs anomaly Rules and records Alerts, which `GET /alerts` serves. Everything runs on Kubernetes (kind), with the queue, tables and topics emulated locally. The same manifests can also target real AWS.
 
 The project is a worked example of:
