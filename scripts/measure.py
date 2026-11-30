@@ -144,6 +144,42 @@ def in_processor(code: str, *args: str) -> str:
             time.sleep(3)  # during chaos the pod may be gone, or not started yet
 
 
+OPERATOR_ENV = ("QUEUE_URL", "READINGS_TABLE", "ALERTS_TABLE")
+
+
+def as_operator(code: str, *args: str) -> str:
+    """Run an admin step (change the visibility timeout, scan the readings table).
+    On kind the processor's emulator credentials allow anything, so it runs in the pod.
+    On a real cluster the processor's role is least privilege (no SetQueueAttributes, no Scan),
+    so it runs on this host with the operator's own AWS credentials and the pod's resource names."""
+    if e2e.CONTEXT == KIND_CONTEXT:
+        return in_processor(code, *args)
+    names = in_processor(
+        "print('\\n'.join(os.environ[n] for n in sys.argv[1:]))", *OPERATOR_ENV
+    )
+    env = os.environ | dict(zip(OPERATOR_ENV, names.split(), strict=True))
+    # The queue URL names its region (https://sqs.<region>.amazonaws.com/...); boto3 reads
+    # AWS_DEFAULT_REGION. crt: boto3 needs it for `aws login` credentials.
+    env["AWS_DEFAULT_REGION"] = env["QUEUE_URL"].split("/")[2].split(".")[1]
+    command = [
+        "uv",
+        "run",
+        "--no-project",
+        "--with",
+        "boto3[crt]",
+        "python",
+        "-I",
+        "-c",
+    ]
+    return subprocess.run(
+        [*command, "import json, os, sys, boto3\n" + code, *args],
+        env=env,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+
+
 def new_prefix(name: str) -> Path:
     now = datetime.now(UTC)
     directory = ROOT / "results" / f"{now:%Y-%m-%d}"
@@ -697,15 +733,15 @@ def chaos(duration: int, rate: int) -> int:
             kills.append({"t": time.time(), "pod": pod})
             print(f"  killed {pod}", flush=True)
 
-    visibility = in_processor(VISIBILITY).strip()
-    in_processor(VISIBILITY, str(CHAOS_VISIBILITY))
+    visibility = as_operator(VISIBILITY).strip()
+    as_operator(VISIBILITY, str(CHAOS_VISIBILITY))
     try:
         env = {"RATE": rate, "DURATION": f"{duration}s", "SPIKE_AT": SPIKE_AT}
         prefix, record = load("sustained.js", "chaos", env, raw=True, during=kill)
     finally:
-        in_processor(VISIBILITY, visibility)
+        as_operator(VISIBILITY, visibility)
     want = expected(prefix)
-    got = json.loads(in_processor(STORED, record["env"]["FLIGHT_ID"]))
+    got = json.loads(as_operator(STORED, record["env"]["FLIGHT_ID"]))
     dlq = [s["dlq"] for s in record["timeline"]]
     wanted, stored = (
         Counter(map(tuple, want["alerts"])),
