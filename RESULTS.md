@@ -111,7 +111,7 @@ ca7b546 by [docs/runbook-eks.md](docs/runbook-eks.md). That meant 2 c7i-flex.lar
 public subnets (no NAT gateway, no load balancer), Pod Identity for ingest, the processor and
 KEDA, on-demand tables, and k6 as a Pod reaching ingest through the Envoy Service. The ingest
 p95 (11.27 ms at 2,000 readings/s) is close to kind's (9.13 ms at 1,500), unlike the
-2026-11-13 run, where the services ran on the host and made a round trip to us-east-2 for
+2026-11-13 run, where the services ran on the local kind cluster and made a round trip to us-east-2 for
 every call.
 
 Chaos first failed with AccessDenied before sending any load. It changes the queue's

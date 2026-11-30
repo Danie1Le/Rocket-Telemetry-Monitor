@@ -32,7 +32,9 @@ The scripts run Terraform and kubectl against your account. Each `terraform appl
    ```bash
    uv run --project simulator scripts/measure.py --context eks-telemetry sustained --rate 3 --duration 600
    uv run --project simulator scripts/measure.py --context eks-telemetry detection --runs 3
+   uv run --project simulator scripts/measure.py --context eks-telemetry chaos --duration 300
    ```
+   Chaos's admin steps (the queue's visibility timeout, counting what was stored) run on this machine with your own AWS credentials, because the processor's role can't do them. They need `sqs:GetQueueAttributes` and `sqs:SetQueueAttributes` on the queue, `dynamodb:Scan` on `readings` and `dynamodb:Query` on `alerts`.
    The tables are on-demand here, so there is no 20 WCU cap. Still run the throttle check loop from step 9 of [the AWS runbook](runbook.md) afterwards. Watch scaling with `kubectl --context eks-telemetry -n telemetry get hpa -w`.
 10. [ ] Run `scripts/eks-down.sh`. It deletes the overlay, destroys `terraform/eks` and then `terraform/main`, and runs the cleanup check. If you destroy by hand, keep that order: `terraform/eks` first, then `terraform/main`.
 11. [ ] Read the cleanup check output. It prints the account and every resource type it checked, and fails if anything is left: tagged resources, the demo IAM user, EKS clusters, EC2 instances, EBS volumes, load balancers, NAT gateways, Elastic IPs, `telemetry/*` ECR repositories, or `/aws/eks/*` log groups. The Pod Identity associations belong to the cluster and are deleted with it. If the check fails, delete what it lists and run `scripts/aws-cleanup-check.sh` again until it passes.

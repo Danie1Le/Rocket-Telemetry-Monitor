@@ -39,6 +39,12 @@ to under `environment`. Queue samples start once k6 runs, so a Pod's scheduling 
 are not part of the load window, and `loadEnd` is taken when k6 exits, before its files are
 copied out.
 
+On any context other than kind, chaos's admin steps (setting the queue's visibility timeout,
+counting the stored readings and alerts) run on this host with your own AWS credentials, since
+the processor's role is least privilege. They need sqs:GetQueueAttributes and
+sqs:SetQueueAttributes on the queue, dynamodb:Scan on the readings table and dynamodb:Query on
+the alerts table.
+
 Run from the repo root:
   uv run --project simulator scripts/measure.py [--context C] <command> ...
 """
@@ -94,7 +100,9 @@ CHAOS_VISIBILITY = 5
 SPIKE_AT = 20
 FAULTS = [scenario for scenario, alerts in EXPECTED.items() if alerts]
 
-# Python run in a processor pod, which has boto3 and the queue and table names in its env.
+# Python run in a processor pod (in_processor), or on this host with the pod's queue and table
+# names (as_operator). Both prepend PRELUDE.
+PRELUDE = "import json, os, sys, boto3\n"
 DEPTHS = """
 sqs = boto3.client('sqs')
 for queue in ('QUEUE_URL', 'DLQ_URL'):
@@ -135,7 +143,7 @@ def in_processor(code: str, *args: str) -> str:
                 "--",
                 "python",
                 "-c",
-                "import json, os, sys, boto3\n" + code,
+                PRELUDE + code,
                 *args,
             )
         except subprocess.CalledProcessError:
@@ -166,16 +174,17 @@ def as_operator(code: str, *args: str) -> str:
         "run",
         "--no-project",
         "--with",
-        "boto3[crt]",
+        "boto3[crt]==1.44.15",
         "python",
         "-I",
         "-c",
     ]
+    # Only stdout is captured, so boto3's errors (expired login, AccessDenied) reach the terminal.
     return subprocess.run(
-        [*command, "import json, os, sys, boto3\n" + code, *args],
+        [*command, PRELUDE + code, *args],
         env=env,
         check=True,
-        capture_output=True,
+        stdout=subprocess.PIPE,
         text=True,
     ).stdout
 
