@@ -1,0 +1,460 @@
+{
+  "runs": 10,
+  "rows": [
+    {
+      "scenario": "spike",
+      "sensorId": "engine-1.chamber_temp",
+      "rule": "rate_of_change",
+      "opened": 0.0,
+      "appeared": 1.0073747634887695,
+      "run": 1
+    },
+    {
+      "scenario": "spike",
+      "sensorId": "engine-1.chamber_temp",
+      "rule": "threshold",
+      "opened": 0.0,
+      "appeared": 1.0073747634887695,
+      "run": 1
+    },
+    {
+      "scenario": "spike",
+      "sensorId": "engine-1.chamber_temp",
+      "rule": "rate_of_change",
+      "opened": 0.0,
+      "appeared": 0.43362927436828613,
+      "run": 2
+    },
+    {
+      "scenario": "spike",
+      "sensorId": "engine-1.chamber_temp",
+      "rule": "threshold",
+      "opened": 0.0,
+      "appeared": 0.43362927436828613,
+      "run": 2
+    },
+    {
+      "scenario": "spike",
+      "sensorId": "engine-1.chamber_temp",
+      "rule": "rate_of_change",
+      "opened": 0.0,
+      "appeared": 0.31049513816833496,
+      "run": 3
+    },
+    {
+      "scenario": "spike",
+      "sensorId": "engine-1.chamber_temp",
+      "rule": "threshold",
+      "opened": 0.0,
+      "appeared": 0.31049513816833496,
+      "run": 3
+    },
+    {
+      "scenario": "spike",
+      "sensorId": "engine-1.chamber_temp",
+      "rule": "rate_of_change",
+      "opened": 0.0,
+      "appeared": 0.40892553329467773,
+      "run": 4
+    },
+    {
+      "scenario": "spike",
+      "sensorId": "engine-1.chamber_temp",
+      "rule": "threshold",
+      "opened": 0.0,
+      "appeared": 0.40892553329467773,
+      "run": 4
+    },
+    {
+      "scenario": "spike",
+      "sensorId": "engine-1.chamber_temp",
+      "rule": "rate_of_change",
+      "opened": 0.0,
+      "appeared": 0.7511181831359863,
+      "run": 5
+    },
+    {
+      "scenario": "spike",
+      "sensorId": "engine-1.chamber_temp",
+      "rule": "threshold",
+      "opened": 0.0,
+      "appeared": 0.7511181831359863,
+      "run": 5
+    },
+    {
+      "scenario": "spike",
+      "sensorId": "engine-1.chamber_temp",
+      "rule": "rate_of_change",
+      "opened": 0.0,
+      "appeared": 1.1342732906341553,
+      "run": 6
+    },
+    {
+      "scenario": "spike",
+      "sensorId": "engine-1.chamber_temp",
+      "rule": "threshold",
+      "opened": 0.0,
+      "appeared": 1.1342732906341553,
+      "run": 6
+    },
+    {
+      "scenario": "spike",
+      "sensorId": "engine-1.chamber_temp",
+      "rule": "rate_of_change",
+      "opened": 0.0,
+      "appeared": 0.24299001693725586,
+      "run": 7
+    },
+    {
+      "scenario": "spike",
+      "sensorId": "engine-1.chamber_temp",
+      "rule": "threshold",
+      "opened": 0.0,
+      "appeared": 0.24299001693725586,
+      "run": 7
+    },
+    {
+      "scenario": "spike",
+      "sensorId": "engine-1.chamber_temp",
+      "rule": "rate_of_change",
+      "opened": 0.0,
+      "appeared": 0.48239994049072266,
+      "run": 8
+    },
+    {
+      "scenario": "spike",
+      "sensorId": "engine-1.chamber_temp",
+      "rule": "threshold",
+      "opened": 0.0,
+      "appeared": 0.48239994049072266,
+      "run": 8
+    },
+    {
+      "scenario": "spike",
+      "sensorId": "engine-1.chamber_temp",
+      "rule": "rate_of_change",
+      "opened": 0.0,
+      "appeared": 0.14161992073059082,
+      "run": 9
+    },
+    {
+      "scenario": "spike",
+      "sensorId": "engine-1.chamber_temp",
+      "rule": "threshold",
+      "opened": 0.0,
+      "appeared": 0.14161992073059082,
+      "run": 9
+    },
+    {
+      "scenario": "spike",
+      "sensorId": "engine-1.chamber_temp",
+      "rule": "rate_of_change",
+      "opened": 0.0,
+      "appeared": 0.3420429229736328,
+      "run": 10
+    },
+    {
+      "scenario": "spike",
+      "sensorId": "engine-1.chamber_temp",
+      "rule": "threshold",
+      "opened": 0.0,
+      "appeared": 0.3420429229736328,
+      "run": 10
+    },
+    {
+      "scenario": "dropout",
+      "sensorId": "engine-1.tank_pressure",
+      "rule": "dropout",
+      "opened": 0.0,
+      "appeared": 1.9339091777801514,
+      "run": 1
+    },
+    {
+      "scenario": "dropout",
+      "sensorId": "engine-1.tank_pressure",
+      "rule": "dropout",
+      "opened": 0.0,
+      "appeared": 2.826794147491455,
+      "run": 2
+    },
+    {
+      "scenario": "dropout",
+      "sensorId": "engine-1.tank_pressure",
+      "rule": "dropout",
+      "opened": 0.0,
+      "appeared": 2.86203932762146,
+      "run": 3
+    },
+    {
+      "scenario": "dropout",
+      "sensorId": "engine-1.tank_pressure",
+      "rule": "dropout",
+      "opened": 0.0,
+      "appeared": 2.1272101402282715,
+      "run": 4
+    },
+    {
+      "scenario": "dropout",
+      "sensorId": "engine-1.tank_pressure",
+      "rule": "dropout",
+      "opened": 0.0,
+      "appeared": 2.2188796997070312,
+      "run": 5
+    },
+    {
+      "scenario": "dropout",
+      "sensorId": "engine-1.tank_pressure",
+      "rule": "dropout",
+      "opened": 0.0,
+      "appeared": 2.342369318008423,
+      "run": 6
+    },
+    {
+      "scenario": "dropout",
+      "sensorId": "engine-1.tank_pressure",
+      "rule": "dropout",
+      "opened": 0.0,
+      "appeared": 2.600771427154541,
+      "run": 7
+    },
+    {
+      "scenario": "dropout",
+      "sensorId": "engine-1.tank_pressure",
+      "rule": "dropout",
+      "opened": 0.0,
+      "appeared": 2.267411947250366,
+      "run": 8
+    },
+    {
+      "scenario": "dropout",
+      "sensorId": "engine-1.tank_pressure",
+      "rule": "dropout",
+      "opened": 0.0,
+      "appeared": 2.5155420303344727,
+      "run": 9
+    },
+    {
+      "scenario": "dropout",
+      "sensorId": "engine-1.tank_pressure",
+      "rule": "dropout",
+      "opened": 0.0,
+      "appeared": 1.96561861038208,
+      "run": 10
+    },
+    {
+      "scenario": "stuck",
+      "sensorId": "engine-1.fuel_flow",
+      "rule": "flatline",
+      "opened": 0.0,
+      "appeared": 5.981691837310791,
+      "run": 1
+    },
+    {
+      "scenario": "stuck",
+      "sensorId": "engine-1.fuel_flow",
+      "rule": "flatline",
+      "opened": 0.0,
+      "appeared": 5.273846626281738,
+      "run": 3
+    },
+    {
+      "scenario": "stuck",
+      "sensorId": "engine-1.fuel_flow",
+      "rule": "flatline",
+      "opened": 0.0,
+      "appeared": 5.650891542434692,
+      "run": 4
+    },
+    {
+      "scenario": "stuck",
+      "sensorId": "engine-1.fuel_flow",
+      "rule": "flatline",
+      "opened": 0.0,
+      "appeared": 5.8546178340911865,
+      "run": 5
+    },
+    {
+      "scenario": "stuck",
+      "sensorId": "engine-1.fuel_flow",
+      "rule": "flatline",
+      "opened": 0.0,
+      "appeared": 5.884195566177368,
+      "run": 6
+    },
+    {
+      "scenario": "stuck",
+      "sensorId": "engine-1.fuel_flow",
+      "rule": "flatline",
+      "opened": 0.0,
+      "appeared": 5.130194187164307,
+      "run": 7
+    },
+    {
+      "scenario": "stuck",
+      "sensorId": "engine-1.fuel_flow",
+      "rule": "flatline",
+      "opened": 0.0,
+      "appeared": 5.910842657089233,
+      "run": 8
+    },
+    {
+      "scenario": "stuck",
+      "sensorId": "engine-1.fuel_flow",
+      "rule": "flatline",
+      "opened": 0.0,
+      "appeared": 6.069972515106201,
+      "run": 9
+    },
+    {
+      "scenario": "stuck",
+      "sensorId": "engine-1.fuel_flow",
+      "rule": "flatline",
+      "opened": 0.0,
+      "appeared": 5.0361549854278564,
+      "run": 10
+    },
+    {
+      "scenario": "drift",
+      "sensorId": "engine-1.vibration",
+      "rule": "drift",
+      "opened": 8.0,
+      "appeared": 14.00094723701477,
+      "run": 1
+    },
+    {
+      "scenario": "drift",
+      "sensorId": "engine-1.vibration",
+      "rule": "drift",
+      "opened": 8.0,
+      "appeared": 13.750811100006104,
+      "run": 2
+    },
+    {
+      "scenario": "drift",
+      "sensorId": "engine-1.vibration",
+      "rule": "drift",
+      "opened": 8.0,
+      "appeared": 13.511619567871094,
+      "run": 3
+    },
+    {
+      "scenario": "drift",
+      "sensorId": "engine-1.vibration",
+      "rule": "drift",
+      "opened": 8.0,
+      "appeared": 13.55917501449585,
+      "run": 4
+    },
+    {
+      "scenario": "drift",
+      "sensorId": "engine-1.vibration",
+      "rule": "drift",
+      "opened": 8.0,
+      "appeared": 13.862662315368652,
+      "run": 5
+    },
+    {
+      "scenario": "drift",
+      "sensorId": "engine-1.vibration",
+      "rule": "drift",
+      "opened": 8.0,
+      "appeared": 13.546638250350952,
+      "run": 6
+    },
+    {
+      "scenario": "drift",
+      "sensorId": "engine-1.vibration",
+      "rule": "drift",
+      "opened": 8.0,
+      "appeared": 13.503592729568481,
+      "run": 7
+    },
+    {
+      "scenario": "drift",
+      "sensorId": "engine-1.vibration",
+      "rule": "drift",
+      "opened": 8.0,
+      "appeared": 13.657506704330444,
+      "run": 8
+    },
+    {
+      "scenario": "drift",
+      "sensorId": "engine-1.vibration",
+      "rule": "drift",
+      "opened": 8.0,
+      "appeared": 13.760339260101318,
+      "run": 9
+    },
+    {
+      "scenario": "drift",
+      "sensorId": "engine-1.vibration",
+      "rule": "drift",
+      "opened": 8.0,
+      "appeared": 12.995103597640991,
+      "run": 10
+    }
+  ],
+  "failures": [
+    {
+      "scenario": "stuck",
+      "run": 2,
+      "error": "stuck: alerts []"
+    }
+  ],
+  "summary": [
+    {
+      "scenario": "drift",
+      "sensorId": "engine-1.vibration",
+      "rule": "drift",
+      "runs": 10,
+      "openedMedian": 8.0,
+      "openedMax": 8.0,
+      "appearedMedian": 13.6,
+      "appearedMax": 14.0
+    },
+    {
+      "scenario": "dropout",
+      "sensorId": "engine-1.tank_pressure",
+      "rule": "dropout",
+      "runs": 10,
+      "openedMedian": 0.0,
+      "openedMax": 0.0,
+      "appearedMedian": 2.3,
+      "appearedMax": 2.9
+    },
+    {
+      "scenario": "spike",
+      "sensorId": "engine-1.chamber_temp",
+      "rule": "rate_of_change",
+      "runs": 10,
+      "openedMedian": 0.0,
+      "openedMax": 0.0,
+      "appearedMedian": 0.4,
+      "appearedMax": 1.1
+    },
+    {
+      "scenario": "spike",
+      "sensorId": "engine-1.chamber_temp",
+      "rule": "threshold",
+      "runs": 10,
+      "openedMedian": 0.0,
+      "openedMax": 0.0,
+      "appearedMedian": 0.4,
+      "appearedMax": 1.1
+    },
+    {
+      "scenario": "stuck",
+      "sensorId": "engine-1.fuel_flow",
+      "rule": "flatline",
+      "runs": 9,
+      "openedMedian": 0.0,
+      "openedMax": 0.0,
+      "appearedMedian": 5.9,
+      "appearedMax": 6.1
+    }
+  ],
+  "environment": {
+    "context": "eks-telemetry",
+    "alerts": "kubectl port-forward -> svc/envoy-telemetry-telemetry-6d806620 -n envoy-gateway-system"
+  }
+}

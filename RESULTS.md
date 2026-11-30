@@ -5,6 +5,8 @@ from the k6 scripts in `load/` and from `scripts/measure.py`, whose docstring ex
 and what it counts. The two AWS rows are from the one-time AWS run in
 [docs/runbook.md](docs/runbook.md) (step 9). That run used real SQS, DynamoDB and SNS in us-east-2,
 with ingest, the processor, the simulator and KEDA still on the kind cluster. [See the AWS note](#aws-note).
+The EKS rows are from one run of the whole stack on EKS in us-east-2
+([docs/runbook-eks.md](docs/runbook-eks.md)), with k6 in the cluster. [See the EKS note](#eks-note).
 
 ## Metrics
 
@@ -22,6 +24,11 @@ with ingest, the processor, the simulator and KEDA still on the kind cluster. [S
 | <a id="chaos"></a>Chaos: stored readings and alerts vs expected, pods killed | Pass: 15,000 / 15,000 stored `readings` items (3,000 batches x 5 sensors = 150,000 Readings) and 20 / 20 alerts (10 engines x threshold and rate_of_change), none missing or extra; 29 processor pods force-deleted; all 3,001 requests accepted (3,000 distinct batches, [see note](#chaos-note)); nothing dead-lettered | kind | 2026-11-10 | 0707122 | `measure.py chaos --duration 300` (10 batches/s, visibility timeout 5 s, one pod killed every 10 s), on a new cluster | i7-9700F, 16 GB host; Docker Desktop 8 CPU, 7.7 GiB | [results/2026-11-10/chaos-101220.json](results/2026-11-10/chaos-101220.json) ([k6](results/2026-11-10/chaos-101220-k6.txt)) |
 | <a id="aws-throughput"></a>Capped-rate 10 min run: readings/s, p95 | 150 (3 batches/s, 15 of the 20 WCU on the `readings` table, which throttles above 4 batches/s): k6 passed (1,800 / 1,800 batches accepted, 0 rejected, 0 failed requests, 0 dropped), p95 124.29 ms (median 72.21 ms, max 686.4 ms), nothing dead-lettered, 0 DynamoDB throttle events (CloudWatch, not saved: [see note](#aws-note)). Not sustained by `measure.py`'s rule: queue depth is a 0-146 sawtooth as KEDA scales the processor between 1 and 2 replicas, and the last-minute mean (101.6) is above the first-minute mean (8.8) + 10. [See note](#aws-note) | AWS | 2026-11-13 | c3b0806 | `measure.py sustained --rate 3 --duration 600` (3 batches/s), simulator scaled to 0; throttling from the runbook step 9 CloudWatch loop | i7-9700F, 16 GB host; Docker Desktop 8 CPU, 7.7 GiB | [results/2026-11-13/sustained-024818.json](results/2026-11-13/sustained-024818.json) ([k6](results/2026-11-13/sustained-024818-k6.txt), [k6 summary](results/2026-11-13/sustained-024818-k6-summary.json)) |
 | <a id="aws-detection"></a>Detection time per fault: median / max (**3 runs per fault**) | Spike (2 of 3 runs, [see note](#aws-note)): openedAt 0.0 s / 0.0 s, in GET /alerts 24.0 s / 26.4 s (threshold and rate_of_change). Dropout: openedAt 0.0 s / 0.0 s, in GET /alerts 15.1 s / 28.9 s. Stuck: openedAt 0.0 s / 0.0 s, in GET /alerts 5.5 s / 18.7 s. Drift: openedAt 8.0 s / 8.0 s, in GET /alerts 14.3 s / 14.7 s | AWS | 2026-11-13 | c3b0806 | `measure.py detection --runs 3`, right after the capped-rate run, simulator back at 1 replica | i7-9700F, 16 GB host; Docker Desktop 8 CPU, 7.7 GiB | [results/2026-11-13/detection-032120.json](results/2026-11-13/detection-032120.json) |
+| <a id="eks-throughput"></a>Sustained readings/s and p95 (10 min) | 2,000 (40 batches/s): k6 passed (24,001 / 24,001 requests accepted, 0 failed, 0 dropped), p95 11.27 ms (median 7.15 ms, max 104.9 ms), nothing dead-lettered, 0 DynamoDB throttle events (CloudWatch, not saved: [see note](#eks-note)). Queue not growing: first-minute mean 395.6, last-minute mean 343.0, max 1,237, with the processor at 5 replicas (KEDA's max) | EKS | 2026-11-30 | ca7b546 | `measure.py --context eks-telemetry sustained --rate 40 --duration 600`, tables on-demand | EKS 1.37, 2 x c7i-flex.large (2 vCPU, 4 GiB), us-east-2; k6 in the cluster | [results/2026-11-30/sustained-075504.json](results/2026-11-30/sustained-075504.json) ([k6](results/2026-11-30/sustained-075504-k6.txt)) |
+| <a id="eks-ramp"></a>Ramp: highest step with no failures (readings/s) | 4,000 (80 batches/s, the top step): every step 0 failed, 0 dropped, p95 16.5 / 13.5 / 13.1 / 12.8 / 11.7 ms at 5 / 10 / 20 / 40 / 80 batches/s. At 80 batches/s ingest kept up but the processor did not: the queue reached 4,662 with 5 replicas and was first empty 136.1 s after the load stopped | EKS | 2026-11-30 | ca7b546 | `measure.py --context eks-telemetry scale --steps 5,10,20,40,80 --step-seconds 120` | EKS 1.37, 2 x c7i-flex.large (2 vCPU, 4 GiB), us-east-2; k6 in the cluster | [results/2026-11-30/scale-074103.json](results/2026-11-30/scale-074103.json) ([k6](results/2026-11-30/scale-074103-k6.txt)) |
+| <a id="eks-scale"></a>KEDA scale-up and scale-down | Scale-up as `measure.py` counts it: 0.0 s, because the second replica was Ready before the sampled queue passed 100 ([see note](#eks-note)). KEDA's desired count to Ready: one sample (9.3 s for 1 to 2, 8.5 s for 2 to 5). Scale-down, queue drained to one replica: 46.8 s | EKS | 2026-11-30 | ca7b546 | `measure.py --context eks-telemetry scale --steps 5,10,20,40,80 --step-seconds 120` | EKS 1.37, 2 x c7i-flex.large (2 vCPU, 4 GiB), us-east-2; k6 in the cluster | [results/2026-11-30/scale-074103.json](results/2026-11-30/scale-074103.json) |
+| <a id="eks-chaos"></a>Chaos: stored readings and alerts vs expected, pods killed | Pass: 15,005 / 15,005 stored `readings` items (3,001 batches x 5 sensors) and 20 / 20 alerts, none missing or extra; 21 processor pods force-deleted; all 3,001 requests accepted; nothing dead-lettered | EKS | 2026-11-30 | ca7b546 + the `measure.py` change merged with these results ([see note](#eks-note)) | `measure.py --context eks-telemetry chaos --duration 300` (10 batches/s, visibility timeout 5 s, one pod killed every 10 s) | EKS 1.37, 2 x c7i-flex.large (2 vCPU, 4 GiB), us-east-2; k6 in the cluster | [results/2026-11-30/chaos-081036.json](results/2026-11-30/chaos-081036.json) ([k6](results/2026-11-30/chaos-081036-k6.txt)) |
+| <a id="eks-detection"></a>Detection time per fault: median / max (10 runs) | Spike: openedAt 0.0 s / 0.0 s, in GET /alerts 0.4 s / 1.1 s (threshold and rate_of_change). Dropout: 0.0 s / 0.0 s, in GET /alerts 2.3 s / 2.9 s. Stuck (9 of 10 runs, [see note](#eks-note)): 0.0 s / 0.0 s, in GET /alerts 5.9 s / 6.1 s. Drift: 8.0 s / 8.0 s, in GET /alerts 13.6 s / 14.0 s | EKS | 2026-11-30 | ca7b546 | `measure.py --context eks-telemetry detection --runs 10`, right after chaos | EKS 1.37, 2 x c7i-flex.large (2 vCPU, 4 GiB), us-east-2; k6 in the cluster | [results/2026-11-30/detection-092734.json](results/2026-11-30/detection-092734.json) |
 | <a id="coverage-rules"></a>Coverage, anomaly rules | 100% of statements (`rules.py`, 115) | local | 2026-11-10 | 0707122 | `cd processor && uv run pytest -q --cov=processor` (167 passed) | n/a | [results/2026-11-10/coverage-processor.txt](results/2026-11-10/coverage-processor.txt) |
 | <a id="coverage"></a>Coverage, overall | Processor 99% of statements (378); ingest 97% of instructions, 79% of branches (JaCoCo) | local | 2026-11-10 | 0707122 | `cd processor && uv run pytest -q --cov=processor` (167 passed); `cd ingest && ./gradlew test jacocoTestReport -q` (32 passed) | n/a | [processor](results/2026-11-10/coverage-processor.txt), [ingest](results/2026-11-10/coverage-ingest.txt) |
 
@@ -98,6 +105,37 @@ email arrived. Afterwards `terraform destroy` removed 11 of 11 resources.
 `scripts/aws-cleanup-check.sh` found no demo user or keys, and nothing tagged apart from the
 bootstrap budgets, which were then destroyed too. The billing page showed $0.00. None of these
 was saved to `results/`.
+
+<a id="eks-note"></a>EKS run, 2026-11-30: everything ran on EKS 1.37 in us-east-2, built from
+ca7b546 by [docs/runbook-eks.md](docs/runbook-eks.md). That meant 2 c7i-flex.large nodes in
+public subnets (no NAT gateway, no load balancer), Pod Identity for ingest, the processor and
+KEDA, on-demand tables, and k6 as a Pod reaching ingest through the Envoy Service. The ingest
+p95 (11.27 ms at 2,000 readings/s) is close to kind's (9.13 ms at 1,500), unlike the
+2026-11-13 run, where the services ran on the local kind cluster and made a round trip to us-east-2 for
+every call.
+
+Chaos first failed with AccessDenied before sending any load. It changes the queue's
+visibility timeout and scans the `readings` table from inside the processor pod, and the
+processor's role does not allow either. The role was left as it is. The `measure.py` change merged with these rows moves those two
+steps to the host, using the operator's AWS credentials, on any context but kind. The chaos
+row is from the run after that change, with the same images.
+
+KEDA's `aws-sqs-queue` trigger counts in-flight messages as well as visible ones, but
+`measure.py` samples only the visible count. So KEDA asked for a second replica before the
+sampled queue passed 100, and the scale-up time reads 0.0 s. The KEDA times in the row come
+from the sampled desired and Ready counts. Samples were ~8.6 s apart here (median), against ~3-4 s on
+kind, so they are +/- ~9 s.
+
+Stuck has 9 of 10 runs. Run 2 saw no alert before its poll window closed (`stuck: alerts []`).
+The cause was not looked into before the teardown.
+
+Throttling: CloudWatch (Sum, period 60, 07:30Z to 09:50Z) had no WriteThrottleEvents,
+ReadThrottleEvents or ThrottledRequests on `readings` or `alerts`, while `readings` had
+ConsumedWriteCapacityUnits data for 130 minutes. That output was not saved to `results/`.
+Afterwards `terraform destroy` removed 34 of 34 (EKS) and 11 of 11 (main) resources. A
+by-type check found no EKS cluster, running instance, EBS volume, load balancer, NAT gateway,
+Elastic IP, ECR repository, VPC, queue, table, topic, alarm or log group. Only the bootstrap
+budgets were kept.
 
 <a id="sustained-attempts"></a>Every sustained attempt, in order. Only the last passed:
 

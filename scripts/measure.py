@@ -39,6 +39,12 @@ to under `environment`. Queue samples start once k6 runs, so a Pod's scheduling 
 are not part of the load window, and `loadEnd` is taken when k6 exits, before its files are
 copied out.
 
+On any context other than kind, chaos's admin steps (setting the queue's visibility timeout,
+counting the stored readings and alerts) run on this host with your own AWS credentials, since
+the processor's role is least privilege. They need sqs:GetQueueAttributes and
+sqs:SetQueueAttributes on the queue, dynamodb:Scan on the readings table and dynamodb:Query on
+the alerts table.
+
 Run from the repo root:
   uv run --project simulator scripts/measure.py [--context C] <command> ...
 """
@@ -94,7 +100,9 @@ CHAOS_VISIBILITY = 5
 SPIKE_AT = 20
 FAULTS = [scenario for scenario, alerts in EXPECTED.items() if alerts]
 
-# Python run in a processor pod, which has boto3 and the queue and table names in its env.
+# Python run in a processor pod (in_processor), or on this host with the pod's queue and table
+# names (as_operator). Both prepend PRELUDE.
+PRELUDE = "import json, os, sys, boto3\n"
 DEPTHS = """
 sqs = boto3.client('sqs')
 for queue in ('QUEUE_URL', 'DLQ_URL'):
@@ -135,13 +143,50 @@ def in_processor(code: str, *args: str) -> str:
                 "--",
                 "python",
                 "-c",
-                "import json, os, sys, boto3\n" + code,
+                PRELUDE + code,
                 *args,
             )
         except subprocess.CalledProcessError:
             if attempt == 9:
                 raise
             time.sleep(3)  # during chaos the pod may be gone, or not started yet
+
+
+OPERATOR_ENV = ("QUEUE_URL", "READINGS_TABLE", "ALERTS_TABLE")
+
+
+def as_operator(code: str, *args: str) -> str:
+    """Run an admin step (change the visibility timeout, scan the readings table).
+    On kind the processor's emulator credentials allow anything, so it runs in the pod.
+    On a real cluster the processor's role is least privilege (no SetQueueAttributes, no Scan),
+    so it runs on this host with the operator's own AWS credentials and the pod's resource names."""
+    if e2e.CONTEXT == KIND_CONTEXT:
+        return in_processor(code, *args)
+    names = in_processor(
+        "print('\\n'.join(os.environ[n] for n in sys.argv[1:]))", *OPERATOR_ENV
+    )
+    env = os.environ | dict(zip(OPERATOR_ENV, names.split(), strict=True))
+    # The queue URL names its region (https://sqs.<region>.amazonaws.com/...); boto3 reads
+    # AWS_DEFAULT_REGION. crt: boto3 needs it for `aws login` credentials.
+    env["AWS_DEFAULT_REGION"] = env["QUEUE_URL"].split("/")[2].split(".")[1]
+    command = [
+        "uv",
+        "run",
+        "--no-project",
+        "--with",
+        "boto3[crt]==1.44.15",
+        "python",
+        "-I",
+        "-c",
+    ]
+    # Only stdout is captured, so boto3's errors (expired login, AccessDenied) reach the terminal.
+    return subprocess.run(
+        [*command, PRELUDE + code, *args],
+        env=env,
+        check=True,
+        stdout=subprocess.PIPE,
+        text=True,
+    ).stdout
 
 
 def new_prefix(name: str) -> Path:
@@ -697,15 +742,15 @@ def chaos(duration: int, rate: int) -> int:
             kills.append({"t": time.time(), "pod": pod})
             print(f"  killed {pod}", flush=True)
 
-    visibility = in_processor(VISIBILITY).strip()
-    in_processor(VISIBILITY, str(CHAOS_VISIBILITY))
+    visibility = as_operator(VISIBILITY).strip()
+    as_operator(VISIBILITY, str(CHAOS_VISIBILITY))
     try:
         env = {"RATE": rate, "DURATION": f"{duration}s", "SPIKE_AT": SPIKE_AT}
         prefix, record = load("sustained.js", "chaos", env, raw=True, during=kill)
     finally:
-        in_processor(VISIBILITY, visibility)
+        as_operator(VISIBILITY, visibility)
     want = expected(prefix)
-    got = json.loads(in_processor(STORED, record["env"]["FLIGHT_ID"]))
+    got = json.loads(as_operator(STORED, record["env"]["FLIGHT_ID"]))
     dlq = [s["dlq"] for s in record["timeline"]]
     wanted, stored = (
         Counter(map(tuple, want["alerts"])),
