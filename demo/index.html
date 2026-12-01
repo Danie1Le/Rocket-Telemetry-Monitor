@@ -3,12 +3,76 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <meta
+      name="description"
+      content="Telemetry Monitor demo: a simulated launch Vehicle's telemetry and the anomaly Rules, running in your browser."
+    />
     <title>Telemetry Monitor demo</title>
+    <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
-    <h1>Telemetry Monitor demo</h1>
-    <p>Placeholder: the live section is not built yet.</p>
-    <p id="status"></p>
+    <p class="banner" role="note">
+      Demo: this pipeline runs in your browser, not on AWS. Panels marked RECORDED replay the measured EKS run of
+      2026-11-30. See the
+      <a href="https://github.com/Danie1Le/Rocket-Telemetry-Monitor/blob/main/docs/img/demo.mp4">video</a> and
+      <a href="https://github.com/Danie1Le/Rocket-Telemetry-Monitor/blob/main/RESULTS.md">RESULTS.md</a>.
+    </p>
+    <header class="masthead">
+      <h1>Telemetry Monitor</h1>
+      <p class="mono muted">Flight <span id="flight-id"></span></p>
+    </header>
+    <main>
+      <section class="live" aria-labelledby="live-title">
+        <div class="section-head">
+          <h2 id="live-title">LIVE IN YOUR BROWSER</h2>
+          <p class="muted">
+            The simulator and the Rules run in this tab: engine-1's five sensors at 10 Readings/s, one Batch per second.
+          </p>
+        </div>
+
+        <div class="clock">
+          <p class="mono"><span id="clock" class="big"></span> <span id="phase" class="phase-name"></span></p>
+          <div
+            id="phasebar"
+            class="phasebar"
+            role="progressbar"
+            aria-label="Flight progress"
+            aria-valuemin="0"
+          ></div>
+        </div>
+
+        <div class="live-grid">
+          <div id="charts" class="charts"></div>
+
+          <div class="side">
+            <div class="panel controls">
+              <h3>Controls</h3>
+              <div class="row" role="group" aria-label="Speed">
+                <button type="button" data-speed="1" aria-pressed="true">1×</button>
+                <button type="button" data-speed="4" aria-pressed="false">4×</button>
+                <button type="button" id="restart">Restart Flight</button>
+              </div>
+              <h3 id="faults-title">Inject a Fault</h3>
+              <div id="faults" class="row faults" role="group" aria-labelledby="faults-title"></div>
+              <p id="status" class="muted small" role="status"></p>
+              <p class="muted small">
+                Automatic Faults: chamber_temp spike at ascent +8 s, tank_pressure dropout at ascent +18 s.
+              </p>
+            </div>
+
+            <div class="panel">
+              <h3>Alerts</h3>
+              <p class="muted small">
+                Opened by the Rules in your browser. Times are flight time (T+), measured in your browser.
+              </p>
+              <p id="no-alerts" class="muted small">No Alerts yet.</p>
+              <ol id="alerts" class="alerts" aria-live="polite"></ol>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
