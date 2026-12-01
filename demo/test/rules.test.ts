@@ -360,6 +360,22 @@ describe("drift", () => {
     expect(runRule(drift, [...normal(ASCENT, before), ...spikeOf(ASCENT), ...normal(ASCENT, 20)])).toEqual([]);
   });
 
+  it("sums its window like Python's sum(), not a plain running sum", () => {
+    // From 7 seconds of this value on, a plain running sum puts the mean back within tolerance
+    // (closing the Alert); Python's compensated sum keeps it 1 ulp outside. Expected from rules.py.
+    const values = Array.from({ length: 20 }, () => 0.10000000000000002);
+    let state: RuleState = {};
+    const events: AlertEvent[] = [];
+    values.forEach((value, n) => {
+      const ctx = ctxAt("pre_launch", 20 + n, SECOND + n, "engine-1.fuel_flow");
+      const [next, raised] = drift(sensors, state, [{ ts: MS + n * 1000, value }], ctx);
+      state = next;
+      events.push(...raised);
+    });
+
+    expect(summary(events)).toEqual([["open", MS, undefined]]);
+  });
+
   it("opens a run starting within grace at the end of grace", () => {
     // The mean leaves tolerance 10 s into the Phase, inside drift's 15 s grace.
     const values = [...normal(VIBRATION, 2), ...slowDrift(VIBRATION, 30), ...normal(VIBRATION, 20)];
