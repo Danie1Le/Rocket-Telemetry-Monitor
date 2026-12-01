@@ -2,8 +2,7 @@
 // series and expected values, so the TypeScript Rules are held to the Python suite's coverage.
 import { describe, expect, it } from "vitest";
 import { scenarios, sensors, type Limits, type PhaseName } from "../src/config";
-import type { Reading } from "../src/flight";
-import { drift, dropout, flatline, rateOfChange, threshold, type AlertEvent, type Context, type Rule, type RuleState } from "../src/rules";
+import { drift, dropout, flatline, rateOfChange, threshold, type AlertEvent, type Context, type Point, type Rule, type RuleState } from "../src/rules";
 import { expectValid } from "./contracts";
 
 const FLIGHT_ID = "20261109T140300Z-7f3a";
@@ -23,8 +22,6 @@ const CTX = ctxAt();
 
 /** State goes through JSON between calls, as it does through Valkey in the processor. */
 const roundTrip = (state: RuleState): RuleState => JSON.parse(JSON.stringify(state));
-
-type Point = Pick<Reading, "ts" | "value">;
 
 /** Calls a Rule once per [readings, ctx], starting from {}, and returns all its events. */
 function feed(rule: Rule, calls: [Point[], Context][], config = sensors): AlertEvent[] {

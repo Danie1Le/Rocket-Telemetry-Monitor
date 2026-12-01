@@ -1,7 +1,7 @@
 // Port of processor/src/processor/rules.py: the Rules as pure functions over one sensor's Readings
 // for one second. The golden tests hold it to the Python (ADR 0002), so it keeps the Python's
 // structure, state fields, event shapes and detail strings.
-import type { Limits, PhaseName, SensorsConfig } from "./config";
+import type { Limits, PhaseName, SensorsConfig, Severity } from "./config";
 import type { Reading } from "./flight";
 
 /** What a Rule knows about the Batch it runs on. */
@@ -53,7 +53,7 @@ interface AlertKey {
 export type AlertEvent =
   | (AlertKey & {
       event: "open";
-      severity: "warning" | "critical";
+      severity: Severity;
       phase: PhaseName;
       openedAt: number;
       peakValue: number | null;
@@ -62,7 +62,8 @@ export type AlertEvent =
   | (AlertKey & { event: "peak"; openedAt: number; peakValue: number })
   | (AlertKey & { event: "close"; openedAt: number; closedAt: number; peakValue: number | null });
 
-type Point = Pick<Reading, "ts" | "value">;
+/** The part of a Reading a Rule looks at. */
+export type Point = Pick<Reading, "ts" | "value">;
 
 /**
  * A Rule: (config, state, one sensor's Readings from one Batch, ctx) -> [new state, events]. The
@@ -207,7 +208,7 @@ function setup(rule: RuleName, config: SensorsConfig, ctx: Context) {
 
 function opened(
   key: AlertKey,
-  severity: "warning" | "critical",
+  severity: Severity,
   ctx: Context,
   openedAt: number,
   peakValue: number | null,
@@ -269,7 +270,7 @@ function evaluate(
  * Python's format(x, "g"), which the Python details use: 6 significant digits, trailing zeros
  * dropped, an exponent below 1e-4 or from 1e6. CPython rounds the exact binary value, so an exact
  * tie goes to the even digit where toPrecision would round it up. toExponential(99) gives those
- * exact digits for any value the Rules see (doubles above ~1e-20 have fewer than 100).
+ * exact digits for any double between ~1e-20 and ~1e100 (at most 100 significant digits).
  */
 function g(x: number): string {
   if (x === 0) return Object.is(x, -0) ? "-0" : "0";
