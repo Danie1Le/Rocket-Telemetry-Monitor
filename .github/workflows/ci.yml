@@ -54,6 +54,23 @@ jobs:
       - if: github.event_name == 'pull_request'
         run: ./gradlew integrationTest
 
+  demo:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: demo
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: demo/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
   images:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
