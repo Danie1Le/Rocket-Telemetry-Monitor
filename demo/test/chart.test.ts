@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { stripPath, yRange } from "../src/chart";
+import { steps, stripPath, yRange } from "../src/chart";
 
 const view = { from: 1_000, span: 1_000, lo: 0, hi: 10, w: 100, h: 50 };
 
@@ -18,6 +18,22 @@ describe("stripPath", () => {
 
   it("is empty with no Readings", () => {
     expect(stripPath([], view, 150)).toBe("");
+  });
+});
+
+describe("steps", () => {
+  it("holds each sampled value until the next sample", () => {
+    const sampled = [
+      { ts: 0, value: 1 },
+      { ts: 10, value: 5 },
+      { ts: 20, value: 2 },
+    ];
+    const run = { from: 0, span: 20, lo: 0, hi: 10, w: 100, h: 50 };
+    expect(stripPath(steps(sampled), run, Infinity)).toBe("M0 45L50 45L50 25L100 25L100 40");
+  });
+
+  it("is empty with no samples", () => {
+    expect(steps([])).toEqual([]);
   });
 });
 

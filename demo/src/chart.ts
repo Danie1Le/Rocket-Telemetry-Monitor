@@ -25,6 +25,11 @@ export function stripPath(points: Point[], view: View, gapMs: number): string {
     .join("");
 }
 
+/** `points` as a step line for stripPath: each sampled value holds until the next sample, as a count of replicas does. */
+export function steps(points: Point[]): Point[] {
+  return points.flatMap((p, i) => (i === 0 ? [p] : [{ ts: p.ts, value: points[i - 1].value }, p]));
+}
+
 /** The values a chart spans: the Phase's [min, max] stretched to fit every value, plus a fifth of [min, max] each side. */
 export function yRange(values: number[], { min, max }: Pick<Limits, "min" | "max">): [number, number] {
   const pad = (max - min) / 5;

@@ -5,6 +5,7 @@ import { stripPath, yRange } from "./chart";
 import { scenarios, sensors } from "./config";
 import { flightSeconds, phaseAt } from "./flight";
 import { advance, ASCENT, FAULT_BUTTONS, inject, restart, startLive, type Live } from "./live";
+import { drawRecorded } from "./panels";
 
 const SEED = "demo";
 /** Flight seconds each strip chart shows. */
@@ -203,6 +204,8 @@ function alertHtml(a: Alert): string {
     `<p class="muted"></p>`
   );
 }
+
+drawRecorded($("#recorded"));
 
 let last = performance.now();
 function frame(t: number): void {
