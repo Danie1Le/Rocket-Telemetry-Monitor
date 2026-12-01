@@ -83,6 +83,20 @@ describe("a live Flight", () => {
     const live = at(startLive(START, "seed-1"), 1000);
     expect(live.time).toBe(180_000);
     expect(live.batches.map((b) => b.second - START)).toEqual(Array.from({ length: 140 }, (_, i) => 40 + i));
+    expect(live.detected).toBe(140);
+  });
+
+  it("detects every Batch exactly once when stepped in frames with a speed switch mid-second", () => {
+    const jump = at(startLive(START, "seed-1"), 1000);
+    const live = startLive(START, "seed-1");
+    for (let wall = 0; live.time < 180_000; wall += 1000 / 60) {
+      if (wall >= 5_250) live.speed = 4;
+      advance(live, 1000 / 60);
+    }
+    expect(live.detected).toBe(live.batches.length);
+    expect(live.batches).toHaveLength(140);
+    expect(summary(live)).toEqual(summary(jump));
+    expect(live.alerts).toEqual(jump.alerts);
   });
 
   it("runs flight time at the chosen speed", () => {
