@@ -109,7 +109,7 @@ function draw(): void {
   const at = phaseAt(sensors, Math.floor(live.time / 1000));
   $("#flight-id").textContent = live.flight.flightId;
   $("#clock").textContent = tPlus(live.time);
-  $("#phase").textContent = at ? sensors.phases[at[0]].name.replace("_", " ") : "Flight complete";
+  $("#phase").textContent = at ? phaseSpans[at[0]].textContent : "Flight complete";
   phaseSpans.forEach((span, i) => span.classList.toggle("current", at?.[0] === i));
   marker.style.left = `${(live.time / END_MS) * 100}%`;
   phasebar.setAttribute("aria-valuenow", String(Math.floor(live.time / 1000)));

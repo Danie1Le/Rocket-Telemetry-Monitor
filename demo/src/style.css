@@ -90,11 +90,11 @@ main {
 }
 
 .masthead p {
-  font-size: 13px;
   overflow-wrap: anywhere;
 }
 
-.section-head {
+.section-head,
+.clock {
   margin-bottom: 16px;
 }
 
@@ -102,10 +102,6 @@ main {
   font: 600 18px var(--mono);
   letter-spacing: 0.12em;
   color: var(--cyan);
-}
-
-.clock {
-  margin-bottom: 16px;
 }
 
 .big {
@@ -176,9 +172,6 @@ main {
   border: 1px solid var(--line);
   border-radius: 8px;
   padding: 12px;
-}
-
-.chart {
   margin: 0;
 }
 
@@ -189,15 +182,16 @@ main {
   font: 13px var(--mono);
 }
 
-.chart .value {
+/* The line takes its colour from `color`, so one rule tints the value and the line. */
+.chart :is(.value, .data) {
   color: var(--cyan);
 }
 
-.chart.warning .value {
+.chart.warning :is(.value, .data) {
   color: var(--amber);
 }
 
-.chart.critical .value {
+.chart.critical :is(.value, .data) {
   color: var(--red);
 }
 
@@ -219,18 +213,10 @@ main {
 
 .plot .data {
   fill: none;
-  stroke: var(--cyan);
+  stroke: currentColor;
   stroke-width: 1.5;
   stroke-linejoin: round;
   vector-effect: non-scaling-stroke;
-}
-
-.chart.warning .data {
-  stroke: var(--amber);
-}
-
-.chart.critical .data {
-  stroke: var(--red);
 }
 
 .plot .tick {
