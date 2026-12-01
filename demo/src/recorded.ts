@@ -34,7 +34,10 @@ export function chaosFigures(c: RecordedRun["chaos"]): string[] {
   ];
 }
 
-/** Per Fault: its Rules, the runs that saw an Alert, and median / max of openedAt and of GET /alerts. */
+/**
+ * Per Fault: its Rules, the runs that saw an Alert, and median / max of openedAt and of GET /alerts
+ * (as text, plus the GET /alerts numbers for the bars, so a Fault's bar and words come from one record).
+ */
 export function detectionFigures(d: RecordedRun["detection"]) {
   return d.faults.map((f) => ({
     fault: f.fault,
@@ -42,5 +45,7 @@ export function detectionFigures(d: RecordedRun["detection"]) {
     runs: f.runs === d.runs ? `${d.runs} runs` : `${f.runs} of ${d.runs} runs`,
     opened: `${seconds(f.openedMedian)} / ${seconds(f.openedMax)}`,
     appeared: `${seconds(f.appearedMedian)} / ${seconds(f.appearedMax)}`,
+    appearedMedian: f.appearedMedian,
+    appearedMax: f.appearedMax,
   }));
 }
