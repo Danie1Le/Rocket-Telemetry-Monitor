@@ -21,7 +21,10 @@ export function applyEvents(alerts: Alert[], events: AlertEvent[]): Alert[] {
   const byKey = new Map(alerts.map((a) => [a.alertKey, a]));
   for (const { event, ...fields } of events) {
     const alertKey = `${fields.openedAt}#${fields.sensorId}#${fields.rule}`;
-    byKey.set(alertKey, event === "open" ? { ...(fields as Omit<Opened, "event">), alertKey } : { ...byKey.get(alertKey)!, ...fields });
+    const prev = byKey.get(alertKey);
+    // As `_write` does, a peak or close for an Alert never opened here creates nothing.
+    if (event === "open") byKey.set(alertKey, { ...(fields as Omit<Opened, "event">), alertKey });
+    else if (prev) byKey.set(alertKey, { ...prev, ...fields });
   }
   return [...byKey.values()];
 }

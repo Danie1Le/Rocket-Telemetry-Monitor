@@ -42,6 +42,16 @@ describe("applyEvents", () => {
     expect(before[0].closedAt).toBeUndefined();
   });
 
+  it("ignores a peak or close for an Alert it never saw opened, as the processor does", () => {
+    const before = applyEvents([], [open]);
+    const after = applyEvents(before, [
+      { event: "peak", ...key, rule: "flatline", openedAt: 1_000, peakValue: 5_000 },
+      { event: "close", ...key, openedAt: 7_000, closedAt: 8_000, peakValue: 4_000 },
+    ]);
+    expect(after).toEqual(before);
+    expect(applyEvents([], [{ event: "close", ...key, openedAt: 1_000, closedAt: 3_000, peakValue: 4_000 }])).toEqual([]);
+  });
+
   it("keeps an Alert reopened after closing as a second Alert with its own openedAt", () => {
     const alerts = applyEvents([], [
       open,
