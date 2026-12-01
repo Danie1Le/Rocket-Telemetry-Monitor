@@ -33,7 +33,7 @@ jobs:
           cache: npm
           cache-dependency-path: demo/package-lock.json
       - run: npm ci
-      - run: npx vite build --base /Rocket-Telemetry-Monitor/
+      - run: npm run build:pages
       - uses: actions/upload-pages-artifact@v5.0.0
         with:
           path: demo/dist

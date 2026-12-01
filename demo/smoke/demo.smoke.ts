@@ -31,7 +31,8 @@ test("the built demo works", async ({ page, baseURL }) => {
 
   // The automatic spike Fault opens an Alert at ascent +8 s; at 4x that is a few seconds of wall time.
   await page.getByRole("button", { name: "4×" }).click();
-  await expect(page.locator("#alerts li.open").first()).toBeVisible({ timeout: 15_000 });
+  // Closed Alerts stay listed, so match the spike (not the later dropout) in any state.
+  await expect(page.locator("#alerts li", { hasText: "threshold · engine-1.chamber_temp" })).toBeVisible({ timeout: 15_000 });
 
   await page.setViewportSize({ width: 375, height: 812 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);

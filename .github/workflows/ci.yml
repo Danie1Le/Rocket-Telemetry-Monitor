@@ -78,7 +78,6 @@ jobs:
       - run: uv run --project ../processor ruff check ../scripts/golden_alerts.py
       - run: uv run --project ../processor ruff format --check ../scripts/golden_alerts.py
       - run: npm test
-      - run: npm run build
       - run: npx playwright install --with-deps --only-shell chromium
       # The production build as Pages serves it (base path), in a real browser.
       - run: npm run smoke
