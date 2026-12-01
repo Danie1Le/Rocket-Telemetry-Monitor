@@ -1,5 +1,6 @@
 import Ajv2020 from "ajv/dist/2020.js";
 import { expect } from "vitest";
+import { applyEvents } from "../src/alerts";
 import type { AlertEvent } from "../src/rules";
 
 // Every contract, keyed by file name, so relative $refs such as common.schema.json#/... resolve
@@ -22,11 +23,5 @@ export function expectValid(ref: string, data: unknown): void {
 
 /** The Alerts the events build, as the processor writes them to DynamoDB (alerts._write). */
 export function storedAlerts(events: AlertEvent[]): unknown[] {
-  const alerts = new Map<string, Record<string, unknown>>();
-  for (const { event, ...fields } of events) {
-    const alertKey = `${fields.openedAt}#${fields.sensorId}#${fields.rule}`;
-    const ttl = Math.floor(fields.openedAt / 1000) + 7 * 86400;
-    alerts.set(alertKey, event === "open" ? { ...fields, alertKey, ttl } : { ...alerts.get(alertKey), ...fields });
-  }
-  return [...alerts.values()];
+  return applyEvents([], events).map((alert) => ({ ...alert, ttl: Math.floor(alert.openedAt / 1000) + 7 * 86400 }));
 }
