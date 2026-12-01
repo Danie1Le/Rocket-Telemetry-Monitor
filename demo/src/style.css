@@ -133,6 +133,14 @@ main {
   color: var(--muted);
 }
 
+.phasebar span::before {
+  content: attr(data-full);
+}
+
+.phasebar .unlabelled {
+  color: transparent;
+}
+
 .phasebar .skipped {
   background: repeating-linear-gradient(135deg, transparent 0 6px, #111a24 6px 12px);
 }
@@ -309,7 +317,7 @@ button:disabled {
 }
 
 .alerts li.closed {
-  opacity: 0.75;
+  opacity: 0.8;
 }
 
 .alerts .what {
@@ -339,7 +347,25 @@ button:disabled {
   color: var(--text);
 }
 
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 @media (max-width: 760px) {
+  .phasebar span {
+    padding: 0 2px;
+  }
+
+  .phasebar span::before {
+    content: attr(data-short);
+  }
+
   .live-grid {
     grid-template-columns: minmax(0, 1fr);
   }

@@ -1,6 +1,6 @@
 // The page: draws the live Flight (src/live.ts) and wires its controls. All behaviour lives in the
 // tested modules; this file only reads their state and writes the DOM.
-import type { Alert } from "./alerts";
+import { alertSummary, announcements, number, tPlus, type Alert } from "./alerts";
 import { stripPath, yRange } from "./chart";
 import { scenarios, sensors } from "./config";
 import { flightSeconds, phaseAt } from "./flight";
@@ -15,7 +15,6 @@ const H = 100;
 /** Readings further apart than 1.5 reading intervals are drawn as a gap. */
 const GAP_MS = 1500 / sensors.rateHz;
 const END_MS = flightSeconds(sensors) * 1000;
-const number = new Intl.NumberFormat("en-US", { maximumSignificantDigits: 4 });
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 
 const $ = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
@@ -24,15 +23,19 @@ const $ = <T extends HTMLElement = HTMLElement>(selector: string) => document.qu
 const startNow = () => Math.floor(Date.now() / 1000) - ASCENT;
 const live = startLive(startNow(), SEED);
 
-const tPlus = (ms: number) => `T+${(ms / 1000).toFixed(1)} s`;
 const unitOf = (sensorId: string) => sensors.sensorTypes[sensorId.slice(sensorId.indexOf(".") + 1)].unit;
 
 // Phase bar: the whole Flight, with the Phases the live Flight skips hatched.
 const phasebar = $("#phasebar");
 const ascent = sensors.phases.findIndex((p) => p.name === "ascent");
+/** Labels for a phone, where a full name would not fit its segment. */
+const SHORT_LABELS: Record<string, string> = { pre_launch: "pre", ignition: "ign", engine_cutoff: "cutoff" };
+const phaseNames = sensors.phases.map((p) => p.name.replace("_", " "));
 const phaseSpans = sensors.phases.map(({ name, durationSeconds }, i) => {
   const span = document.createElement("span");
-  span.textContent = name.replace("_", " ");
+  span.dataset.short = SHORT_LABELS[name] ?? name;
+  span.dataset.full = phaseNames[i];
+  span.title = phaseNames[i];
   span.style.width = `${(durationSeconds * 100_000) / END_MS}%`;
   if (i < ascent) span.className = "skipped";
   return span;
@@ -41,6 +44,10 @@ const marker = document.createElement("span");
 marker.className = "now";
 phasebar.append(...phaseSpans, marker);
 phasebar.setAttribute("aria-valuemax", String(END_MS / 1000));
+// A label that still overflows its segment is hidden, never shown as a fragment.
+new ResizeObserver(() => {
+  for (const span of phaseSpans) span.classList.toggle("unlabelled", span.scrollWidth > span.clientWidth);
+}).observe(phasebar);
 
 // One strip chart per engine-1 sensor.
 const charts = Object.entries(sensors.sensorTypes).map(([sensor, { unit }]) => {
@@ -90,6 +97,7 @@ const faultButtons = FAULT_BUTTONS.map((name) => {
 });
 
 const alertList = $("#alerts");
+const announce = $("#announce");
 /** Each shown Alert's list item and the markup it was last given. */
 const items = new Map<string, { li: HTMLLIElement; html: string }>();
 let shownAlerts: Alert[] = [];
@@ -100,6 +108,8 @@ $("#restart").addEventListener("click", () => {
   restart(live, startNow());
   items.clear();
   alertList.replaceChildren();
+  shownAlerts = [];
+  announce.textContent = "";
   drawnSecond = -1;
   status.textContent = "New Flight, from the start of ascent.";
 });
@@ -109,7 +119,7 @@ function draw(): void {
   const at = phaseAt(sensors, Math.floor(live.time / 1000));
   $("#flight-id").textContent = live.flight.flightId;
   $("#clock").textContent = tPlus(live.time);
-  $("#phase").textContent = at ? phaseSpans[at[0]].textContent : "Flight complete";
+  $("#phase").textContent = at ? phaseNames[at[0]] : "Flight complete";
   phaseSpans.forEach((span, i) => span.classList.toggle("current", at?.[0] === i));
   marker.style.left = `${(live.time / END_MS) * 100}%`;
   phasebar.setAttribute("aria-valuenow", String(Math.floor(live.time / 1000)));
@@ -161,9 +171,11 @@ function drawCharts(now: number): void {
   }
 }
 
-/** Adds new Alerts at the top and rewrites only the items whose Alert changed, so the live region announces just those. */
+/** Adds new Alerts at the top and rewrites only the items whose Alert changed, so the list is not re-read; opens and closes are announced through #announce. */
 function drawAlerts(): void {
   if (live.alerts === shownAlerts) return;
+  const lines = announcements(shownAlerts, live.alerts);
+  if (lines.length > 0) announce.textContent = lines.join(". ");
   shownAlerts = live.alerts;
   $("#no-alerts").hidden = live.alerts.length > 0;
   for (const alert of live.alerts) {
@@ -173,23 +185,22 @@ function drawAlerts(): void {
       items.set(alert.alertKey, item);
       alertList.prepend(item.li);
     }
+    const summary = alertSummary(alert, live.flight.start * 1000, unitOf(alert.sensorId));
     const html = alertHtml(alert);
-    if (html !== item.html) {
-      item.html = html;
+    if (html + summary !== item.html) {
+      item.html = html + summary;
       item.li.innerHTML = html;
+      item.li.querySelector(".muted")!.textContent = summary;
       item.li.className = `${alert.severity} ${alert.closedAt === undefined ? "open" : "closed"}`;
     }
   }
 }
 
 function alertHtml(a: Alert): string {
-  const start = live.flight.start * 1000;
-  const peak = a.peakValue === null ? "no value" : `${number.format(a.peakValue)} ${unitOf(a.sensorId)}`;
-  const closed = a.closedAt === undefined ? "" : ` · closed ${tPlus(a.closedAt - start)}`;
   return (
     `<span class="state">${a.closedAt === undefined ? "OPEN" : "CLOSED"}</span>` +
     `<p class="what"><span class="sev">${a.severity.toUpperCase()}</span> ${a.rule} · <span class="nowrap">${a.sensorId}</span></p>` +
-    `<p class="muted">peak ${peak} · opened ${tPlus(a.openedAt - start)}${closed}, in your browser</p>`
+    `<p class="muted"></p>`
   );
 }
 

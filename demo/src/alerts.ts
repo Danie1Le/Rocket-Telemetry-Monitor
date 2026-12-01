@@ -28,3 +28,34 @@ export function applyEvents(alerts: Alert[], events: AlertEvent[]): Alert[] {
   }
   return [...byKey.values()];
 }
+
+/** Significant-digit formatting shared by the page's readings and Alert lines. */
+export const number = new Intl.NumberFormat("en-US", { maximumSignificantDigits: 4 });
+
+/** Flight time as the page shows it: `T+48.0 s`. */
+export const tPlus = (ms: number) => `T+${(ms / 1000).toFixed(1)} s`;
+
+/**
+ * The Alert list's detail line. A dropout has no peak (`peakValue` null), so its own `detail`
+ * stands in for one; times are flight time from `flightStartMs`.
+ */
+export function alertSummary(a: Alert, flightStartMs: number, unit: string): string {
+  const what = a.peakValue === null ? a.detail : `peak ${number.format(a.peakValue)} ${unit}`;
+  const closed = a.closedAt === undefined ? "" : ` · closed ${tPlus(a.closedAt - flightStartMs)}`;
+  return `${what} · opened ${tPlus(a.openedAt - flightStartMs)}${closed}, in your browser`;
+}
+
+/**
+ * Screen-reader lines for what changed between two lists: one per Alert opened or closed, none
+ * for a peak moving, so a live region does not re-read an Alert every time its peak rises.
+ */
+export function announcements(prev: Alert[], next: Alert[]): string[] {
+  const before = new Map(prev.map((a) => [a.alertKey, a]));
+  const lines: string[] = [];
+  for (const a of next) {
+    const was = before.get(a.alertKey);
+    const verb = !was ? "opened" : was.closedAt === undefined && a.closedAt !== undefined ? "closed" : null;
+    if (verb) lines.push(`${a.severity} ${a.rule} Alert ${verb} on ${a.sensorId}`);
+  }
+  return lines;
+}

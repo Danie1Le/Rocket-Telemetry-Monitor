@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyEvents } from "../src/alerts";
+import { alertSummary, announcements, applyEvents, type Alert } from "../src/alerts";
 import type { AlertEvent } from "../src/rules";
 
 const key = { flightId: "20261130T075504Z-1a2b", sensorId: "engine-1.chamber_temp", rule: "threshold" } as const;
@@ -62,5 +62,45 @@ describe("applyEvents", () => {
       [1_000, 3_000],
       [9_000, undefined],
     ]);
+  });
+});
+
+const START = 1_000_000;
+const { event: _event, ...fields } = { ...open, openedAt: START + 48_000 };
+const alert: Alert = { ...fields, alertKey: "k" };
+
+describe("alertSummary", () => {
+  it("shows the peak with its unit", () => {
+    expect(alertSummary({ ...alert, peakValue: 4726.4 }, START, "K")).toBe(
+      "peak 4,726 K · opened T+48.0 s, in your browser",
+    );
+  });
+
+  it("shows the closing time once closed", () => {
+    expect(alertSummary({ ...alert, closedAt: START + 50_000 }, START, "K")).toContain(
+      "opened T+48.0 s · closed T+50.0 s, in your browser",
+    );
+  });
+
+  it("shows the detail for a dropout, which has no peak", () => {
+    const dropout = { ...alert, peakValue: null, detail: "tank_pressure missing for 3 s in ascent" };
+    expect(alertSummary(dropout, START, "bar")).toBe(
+      "tank_pressure missing for 3 s in ascent · opened T+48.0 s, in your browser",
+    );
+  });
+});
+
+describe("announcements", () => {
+  const closed = { ...alert, closedAt: START + 50_000 };
+
+  it("announces an Alert when it opens and when it closes", () => {
+    expect(announcements([], [alert])).toEqual(["critical threshold Alert opened on engine-1.chamber_temp"]);
+    expect(announcements([alert], [closed])).toEqual(["critical threshold Alert closed on engine-1.chamber_temp"]);
+  });
+
+  it("says nothing when only a peak moves or nothing changes", () => {
+    expect(announcements([alert], [{ ...alert, peakValue: 4_729 }])).toEqual([]);
+    expect(announcements([closed], [{ ...closed, peakValue: 4_800 }])).toEqual([]);
+    expect(announcements([alert], [alert])).toEqual([]);
   });
 });
