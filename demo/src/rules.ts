@@ -37,7 +37,7 @@ export interface RuleState {
   missingFrom?: number;
 }
 
-export type RuleName = "threshold" | "rate_of_change" | "drift" | "dropout" | "flatline";
+type RuleName = "threshold" | "rate_of_change" | "drift" | "dropout" | "flatline";
 
 interface AlertKey {
   flightId: string;
