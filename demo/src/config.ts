@@ -3,6 +3,7 @@
 import sensorsYaml from "../../sensors.yaml";
 
 /** The Phases of a Flight, in flight order. */
+export type Severity = "warning" | "critical";
 export type PhaseName = "pre_launch" | "ignition" | "ascent" | "engine_cutoff";
 
 /** One sensor's normal behaviour and limits in one Phase. */
@@ -22,8 +23,14 @@ export interface Limits {
 export interface SensorsConfig {
   rateHz: number;
   phases: { name: PhaseName; durationSeconds: number; rampSeconds: number }[];
-  rules: { threshold: { graceSeconds: number }; drift: { windowSeconds: number; sustainSeconds: number } };
-  sensorTypes: Record<string, { unit: string; phases: Record<PhaseName, Limits> }>;
+  rules: {
+    threshold: { graceSeconds: number };
+    rate_of_change: { graceSeconds: number };
+    drift: { graceSeconds: number; windowSeconds: number; sustainSeconds: number };
+    dropout: { graceSeconds: number; missingSeconds: number };
+    flatline: { graceSeconds: number; unchangedSeconds: number };
+  };
+  sensorTypes: Record<string, { unit: string; severity: Severity; phases: Record<PhaseName, Limits> }>;
 }
 
 /** One Fault of a Scenario (contracts/scenario.schema.json). corrupt_* kinds are corrupt readings, not Faults. */
