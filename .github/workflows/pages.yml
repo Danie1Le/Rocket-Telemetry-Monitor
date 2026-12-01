@@ -1,15 +1,12 @@
 name: pages
 
+# Deploys only a commit whose ci run passed (golden tests, vitest, the smoke test), so a broken
+# commit never reaches the live site. workflow_run builds from the checked-out head SHA of that run.
 on:
-  push:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
     branches: [main]
-    paths:
-      - demo/**
-      - sensors.yaml
-      - scenarios/**
-      - contracts/**
-      - results/2026-11-30/**
-      - .github/workflows/pages.yml
   workflow_dispatch:
 
 permissions:
@@ -21,12 +18,17 @@ concurrency:
 
 jobs:
   build:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: demo
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
       - uses: actions/setup-node@v7.1.0
         with:
           node-version: "22"
