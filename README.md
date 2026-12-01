@@ -3,6 +3,8 @@
 [![ci](https://github.com/Danie1Le/Rocket-Telemetry-Monitor/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Danie1Le/Rocket-Telemetry-Monitor/actions/workflows/ci.yml?query=branch%3Amain)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
+**[Live demo](https://danie1le.github.io/Rocket-Telemetry-Monitor/)**: it runs in your browser and replays the recorded EKS run.
+
 Telemetry Monitor is a small streaming pipeline that watches telemetry from a simulated launch vehicle and raises Alerts when it detects anomalies.
 
 [![A 22-second video of the EKS run: a chamber_temp spike raising an Alert, the pipeline, 2,000 readings/s at 11.27 ms p95, chaos with 21 processor pods force-deleted and 15,005 / 15,005 stored readings items, and detection times per fault.](docs/img/demo.jpg)](docs/img/demo.mp4)

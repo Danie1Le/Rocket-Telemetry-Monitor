@@ -11,9 +11,11 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "golden": "cd .. && uv run --project processor --with-editable ./simulator scripts/golden_alerts.py demo/test/golden",
-    "test": "vitest run"
+    "test": "vitest run",
+    "smoke": "vite build --base /Rocket-Telemetry-Monitor/ && playwright test"
   },
   "devDependencies": {
+    "@playwright/test": "1.65.2",
     "ajv": "8.20.0",
     "typescript": "7.0.2",
     "vite": "8.3.8",

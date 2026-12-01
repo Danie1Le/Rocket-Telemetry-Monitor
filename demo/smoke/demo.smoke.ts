@@ -1,0 +1,41 @@
+import { expect, test } from "@playwright/test";
+
+const BANNER =
+  "Demo: this pipeline runs in your browser, not on AWS. Panels marked RECORDED replay the measured EKS run of 2026-11-30. See the video and RESULTS.md.";
+
+test("the built demo works", async ({ page, baseURL }) => {
+  const errors: string[] = [];
+  const foreign: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+  page.on("request", (r) => {
+    if (new URL(r.url()).origin !== new URL(baseURL!).origin) foreign.push(r.url());
+  });
+
+  await page.goto("");
+
+  const banner = page.locator(".banner");
+  await expect(banner).toBeVisible();
+  expect((await banner.innerText()).replace(/\s+/g, " ")).toBe(BANNER);
+  await expect(banner.getByRole("link", { name: "video" })).toHaveAttribute(
+    "href",
+    "https://github.com/Danie1Le/Rocket-Telemetry-Monitor/blob/main/docs/img/demo.mp4",
+  );
+  await expect(banner.getByRole("link", { name: "RESULTS.md" })).toHaveAttribute(
+    "href",
+    "https://github.com/Danie1Le/Rocket-Telemetry-Monitor/blob/main/RESULTS.md",
+  );
+
+  await expect(page.locator("section.recorded .rec")).toHaveCount(3);
+  await expect(page.locator("section.recorded .rec .tag")).toHaveText(Array(3).fill(/^RECORDED/));
+
+  // The automatic spike Fault opens an Alert at ascent +8 s; at 4x that is a few seconds of wall time.
+  await page.getByRole("button", { name: "4×" }).click();
+  await expect(page.locator("#alerts li.open").first()).toBeVisible({ timeout: 15_000 });
+
+  await page.setViewportSize({ width: 375, height: 812 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
+  expect(errors).toEqual([]);
+  expect(foreign).toEqual([]);
+});
