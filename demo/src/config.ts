@@ -22,7 +22,7 @@ export interface Limits {
 export interface SensorsConfig {
   rateHz: number;
   phases: { name: PhaseName; durationSeconds: number; rampSeconds: number }[];
-  rules: { threshold: { graceSeconds: number }; drift: { windowSeconds: number } };
+  rules: { threshold: { graceSeconds: number }; drift: { windowSeconds: number; sustainSeconds: number } };
   sensorTypes: Record<string, { unit: string; phases: Record<PhaseName, Limits> }>;
 }
 
