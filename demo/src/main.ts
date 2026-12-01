@@ -1,7 +1,7 @@
 // The page: draws the live Flight (src/live.ts) and wires its controls. All behaviour lives in the
 // tested modules; this file only reads their state and writes the DOM.
 import { alertSummary, announcements, number, tPlus, type Alert } from "./alerts";
-import { stripPath, yRange } from "./chart";
+import { H, stripPath, W, yRange } from "./chart";
 import { scenarios, sensors } from "./config";
 import { flightSeconds, phaseAt } from "./flight";
 import { advance, ASCENT, FAULT_BUTTONS, inject, restart, startLive, type Live } from "./live";
@@ -10,9 +10,6 @@ import { drawRecorded } from "./panels";
 const SEED = "demo";
 /** Flight seconds each strip chart shows. */
 const WINDOW_MS = 30_000;
-/** A strip chart's SVG box; the SVG stretches it to the plot's size. */
-const W = 600;
-const H = 100;
 /** Readings further apart than 1.5 reading intervals are drawn as a gap. */
 const GAP_MS = 1500 / sensors.rateHz;
 const END_MS = flightSeconds(sensors) * 1000;

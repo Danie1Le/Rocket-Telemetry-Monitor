@@ -2,14 +2,11 @@
 // saved (GLOSSARY.md, "Recorded run"). DOM only: the figures come from src/recorded.ts.
 import run from "virtual:recorded-run";
 import { number } from "./alerts";
-import { steps, stripPath } from "./chart";
+import { H, steps, stripPath, W } from "./chart";
 import type { Point } from "./rules";
 import { chaosFigures, detectionFigures, RECORDED_TAG, sustainedFigures } from "./recorded";
 
 const RESULTS = "https://github.com/Danie1Le/Rocket-Telemetry-Monitor/blob/main/RESULTS.md";
-/** A plot's SVG box, stretched to the plot's size like the live strip charts. */
-const W = 600;
-const H = 100;
 
 type Sample = { t: number; ready: number };
 

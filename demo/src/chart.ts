@@ -2,6 +2,10 @@
 import type { Limits } from "./config";
 import type { Point } from "./rules";
 
+/** A chart's SVG box; the SVG stretches it to the plot's size. */
+export const W = 600;
+export const H = 100;
+
 /** A chart's box in SVG units, the flight time it spans (ms) and the values it spans. */
 export interface View {
   from: number;
