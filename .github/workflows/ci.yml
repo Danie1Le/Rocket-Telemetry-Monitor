@@ -66,8 +66,15 @@ jobs:
           node-version: "22"
           cache: npm
           cache-dependency-path: demo/package-lock.json
+      - uses: astral-sh/setup-uv@v10.3.3
+        with:
+          cache-dependency-glob: |
+            processor/uv.lock
+            simulator/uv.lock
       - run: npm ci
       - run: npm run typecheck
+      # Golden Alert events from the Python simulator and processor in this commit (ADR 0002).
+      - run: npm run golden
       - run: npm test
       - run: npm run build
 

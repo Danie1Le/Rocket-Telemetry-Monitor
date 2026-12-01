@@ -10,6 +10,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
+    "golden": "cd .. && uv run --project processor --with-editable ./simulator scripts/golden_alerts.py demo/test/golden",
     "test": "vitest run"
   },
   "devDependencies": {
