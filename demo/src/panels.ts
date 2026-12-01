@@ -17,15 +17,17 @@ const xOf = (end: number) => (t: number) => +((t / end) * W).toFixed(1);
 const readySteps = (samples: Sample[]) => steps(samples.map((s) => ({ ts: s.t, value: s.ready })));
 
 /**
- * A titled plot of `points` (ts in run seconds) over [0, end], from 0 up to their max, with extra
+ * A titled plot of `points` (ts in run seconds) over [0, end], with the value range in the title
+ * (the plot has no value axis, so a drop to 0 would otherwise read as a drop to 1), and extra
  * marks under the line. `label` is the chart's text alternative.
  */
 function plot(title: string, points: Point[], end: number, label: string, marks: string): string {
-  const hi = Math.max(...points.map((p) => p.value));
+  const values = points.map((p) => p.value);
+  const hi = Math.max(...values);
   // A little room above the max and below 0, so the stroke is not clipped at the edges.
   const d = stripPath(points, { from: 0, span: end, lo: -hi / 20, hi: hi * 1.1, w: W, h: H }, Infinity);
   return (
-    `<p class="small muted">${title} <span class="nowrap">(max ${number.format(hi)})</span></p>` +
+    `<p class="small muted">${title} <span class="nowrap">(${number.format(Math.min(...values))} to ${number.format(hi)})</span></p>` +
     `<div class="plot"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${label}">` +
     `${marks}<path class="data" d="${d}"/></svg></div>`
   );
@@ -80,12 +82,11 @@ function chaosPanel(): string {
 }
 
 function detectionPanel(): string {
-  const { faults } = run.detection;
-  const end = Math.max(...faults.map((f) => f.appearedMax));
+  const figures = detectionFigures(run.detection);
+  const end = Math.max(...figures.map((f) => f.appearedMax));
   const x = xOf(end);
   // The bars are aria-hidden: the line under each says the same in words.
-  const rows = detectionFigures(run.detection).map(({ fault, rules, runs, opened, appeared }, i) => {
-    const { appearedMedian: median, appearedMax: max } = faults[i];
+  const rows = figures.map(({ fault, rules, runs, opened, appeared, appearedMedian: median, appearedMax: max }) => {
     return (
       `<li><p><span class="mono">${fault}</span> <span class="muted small">${rules.join(", ")} · ${runs}</span></p>` +
       `<svg viewBox="0 0 ${W} 10" preserveAspectRatio="none" aria-hidden="true">` +
@@ -95,7 +96,7 @@ function detectionPanel(): string {
     );
   });
   const body =
-    `<p class="small muted">Median / max seconds from each Fault to its Alert, over ${run.detection.runs} runs. ` +
+    `<p class="small muted">Median / max seconds from each Fault until GET /alerts showed its Alert, over ${run.detection.runs} runs. ` +
     `The bar is the median, the whisker the max.</p>` +
     `<ul class="detect">${rows.join("")}</ul><p class="axis"><span>0 s</span><span>${end.toFixed(1)} s</span></p>`;
   return panel("rec-detection", "Detection time per Fault", body, "eks-detection");
