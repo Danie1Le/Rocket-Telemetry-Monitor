@@ -101,6 +101,15 @@ describe("makeBatch", () => {
     at(45).forEach((value) => expect(Math.abs(value - 3300)).toBeLessThanOrEqual(30));
   });
 
+  it("ramps through ignition and into engine_cutoff", () => {
+    // ignition ramps chamber_temp 290 -> 2800 over 2 s: offset 31 is halfway (1545), 32 is nominal.
+    expect(Math.abs(valuesOf(batchAt(31), "chamber_temp")[0] - 1545)).toBeLessThanOrEqual(30);
+    expect(Math.abs(valuesOf(batchAt(32), "chamber_temp")[0] - 2800)).toBeLessThanOrEqual(30);
+    // engine_cutoff (offset 160) starts from ascent's nominal.
+    const { nominal } = sensors.sensorTypes.chamber_temp.phases.ascent;
+    expect(Math.abs(valuesOf(batchAt(160), "chamber_temp")[0] - nominal)).toBeLessThanOrEqual(30);
+  });
+
   it("depends only on the Flight, engine and second, not on call order", () => {
     const later = batchAt(101);
     const first = batchAt(100);
@@ -113,5 +122,46 @@ describe("makeBatch", () => {
   it("differs between seeds", () => {
     const other = makeBatch(sensors, startFlight(START, "seed-2"), 1, START + 100);
     expect(other?.readings.map((r) => r.value)).not.toEqual(batchAt(100).readings.map((r) => r.value));
+  });
+});
+
+describe("a whole Flight", () => {
+  const batches = Array.from({ length: flightSeconds(sensors) }, (_, offset) => batchAt(offset));
+
+  it("is one contract-valid Batch per second, with evenly spaced readings", () => {
+    const step = 1000 / sensors.rateHz;
+    batches.forEach((batch, offset) => {
+      expectValid("http-batch.schema.json", batch);
+      expect(batch.second).toBe(START + offset);
+      expect(batch.readings).toHaveLength(Object.keys(sensors.sensorTypes).length * sensors.rateHz);
+      for (const sensor of Object.keys(sensors.sensorTypes)) {
+        const ts = batch.readings.filter((r) => r.sensorId === `engine-1.${sensor}`).map((r) => r.ts);
+        expect(ts).toEqual(Array.from({ length: sensors.rateHz }, (_, k) => batch.second * 1000 + step * k));
+      }
+    });
+  });
+
+  it("runs the Phases in order, each for its duration", () => {
+    const seen = batches.map((b) => b.phase);
+    for (const p of sensors.phases) expect(seen.filter((name) => name === p.name)).toHaveLength(p.durationSeconds);
+    expect([...new Set(seen)]).toEqual(sensors.phases.map((p) => p.name));
+  });
+
+  it("stays within [min, max] once graceSeconds into a Phase, and never repeats a value", () => {
+    const grace = sensors.rules.threshold.graceSeconds;
+    const phaseStart = new Map<string, number>();
+    const last = new Map<string, number>();
+    for (const [offset, batch] of batches.entries()) {
+      if (!phaseStart.has(batch.phase)) phaseStart.set(batch.phase, offset);
+      for (const r of batch.readings) {
+        expect(r.value).not.toBe(last.get(r.sensorId));
+        last.set(r.sensorId, r.value);
+        if (offset - (phaseStart.get(batch.phase) ?? 0) >= grace) {
+          const { min, max } = sensors.sensorTypes[r.sensorId.split(".")[1]].phases[batch.phase];
+          expect(r.value).toBeGreaterThanOrEqual(min);
+          expect(r.value).toBeLessThanOrEqual(max);
+        }
+      }
+    }
   });
 });

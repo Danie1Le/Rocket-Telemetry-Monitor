@@ -13,6 +13,7 @@ const yaml: Plugin = {
 
 export default defineConfig({
   plugins: [yaml],
-  // sensors.yaml, scenarios/ and contracts/ live at the repo root, outside demo/.
-  server: { fs: { allow: [".."] } },
+  // sensors.yaml, scenarios/ and contracts/ live at the repo root, outside demo/. Allow only those:
+  // ".." would also serve the repo's untracked deploy secrets (account.env, *.secret.yaml, tfstate).
+  server: { fs: { allow: [".", "../sensors.yaml", "../scenarios", "../contracts"] } },
 });

@@ -44,6 +44,7 @@ export function startFlight(start: number, seed: string): Flight {
 
 /** [Phase index, seconds into that Phase] for an offset from the Flight's start; null outside the Flight. */
 export function phaseAt(cfg: SensorsConfig, offset: number): [number, number] | null {
+  // flight.py has no lower bound and raises (ZeroDivisionError) before the start; the Demo gets null.
   if (offset < 0) return null;
   for (const [i, p] of cfg.phases.entries()) {
     if (offset < p.durationSeconds) return [i, offset];
