@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { scenarios, sensors, type Limits, type PhaseName } from "../src/config";
 import { drift, dropout, flatline, rateOfChange, threshold, type AlertEvent, type Context, type Point, type Rule, type RuleState } from "../src/rules";
-import { expectValid } from "./contracts";
+import { expectValid, storedAlerts } from "./contracts";
 
 const FLIGHT_ID = "20261109T140300Z-7f3a";
 /** Epoch second of the first reading in a runRule series. */
@@ -69,14 +69,7 @@ const steady = (n: number, value: number): Point[] =>
 /** Builds the stored Alert from its open and close events and checks it against contracts/alert.schema.json. */
 function validateAlert(opened: AlertEvent, closed: AlertEvent): void {
   if (opened.event !== "open" || closed.event !== "close") throw new Error("need an open and a close");
-  const { event: _, ...fields } = opened;
-  expectValid("alert.schema.json", {
-    ...fields,
-    alertKey: `${opened.openedAt}#${opened.sensorId}#${opened.rule}`,
-    closedAt: closed.closedAt,
-    peakValue: closed.peakValue,
-    ttl: Math.floor(opened.openedAt / 1000) + 7 * 86400,
-  });
+  for (const alert of storedAlerts([opened, closed])) expectValid("alert.schema.json", alert);
 }
 
 /** [event, openedAt, closedAt] of each event. */
