@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { scenarios, sensors } from "../src/config";
+import { byFileName, scenarios, sensors } from "../src/config";
 import { expectValid } from "./contracts";
+
+describe("byFileName", () => {
+  it("keys by file name without the directory and the extension, which may be empty", () => {
+    const glob = { "../../a/b.schema.json": 1, "./c.schema.json": 2 };
+    expect(byFileName(glob, ".json")).toEqual({ "b.schema": 1, "c.schema": 2 });
+    expect(byFileName(glob, "")).toEqual({ "b.schema.json": 1, "c.schema.json": 2 });
+  });
+});
 
 describe("bundled config", () => {
   it("is the repo's sensors.yaml and satisfies its contract", () => {

@@ -29,6 +29,14 @@ test("the built demo works", async ({ page, baseURL }) => {
   await expect(page.locator("section.recorded .rec")).toHaveCount(3);
   await expect(page.locator("section.recorded .rec .tag")).toHaveText(Array(3).fill(/^RECORDED/));
 
+  await expect(page.locator("section.recorded")).toContainText("spike threshold and rate_of_change");
+
+  // Filled from the config, not typed into the page.
+  await expect(page.locator("#rate")).toHaveText("10");
+  await expect(page.locator("#automatic")).toHaveText(
+    "chamber_temp spike at ascent +8 s, tank_pressure dropout at ascent +18 s",
+  );
+
   // The automatic spike Fault opens an Alert at ascent +8 s; at 4x that is a few seconds of wall time.
   await page.getByRole("button", { name: "4×" }).click();
   // Closed Alerts stay listed, so match the spike (not the later dropout) in any state.

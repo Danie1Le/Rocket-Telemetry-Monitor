@@ -30,6 +30,13 @@ export interface Flight {
   start: number;
 }
 
+/** Seconds from a Flight's start to the start of Phase `name`. */
+export function phaseStart(cfg: SensorsConfig, name: PhaseName): number {
+  return cfg.phases
+    .slice(0, cfg.phases.findIndex((p) => p.name === name))
+    .reduce((sum, p) => sum + p.durationSeconds, 0);
+}
+
 /** A Flight's length in seconds: all its Phases. */
 export function flightSeconds(cfg: SensorsConfig): number {
   return cfg.phases.reduce((sum, p) => sum + p.durationSeconds, 0);

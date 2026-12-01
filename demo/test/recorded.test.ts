@@ -74,6 +74,12 @@ describe("Detection figures", () => {
     for (const f of figures) expect(row("eks-detection")).toContain(`${f.opened}, in GET /alerts ${f.appeared}`);
   });
 
+  it("name the spike's Rules as RESULTS.md does, in the processor's order", () => {
+    expect(figures[0].rules).toBe("threshold and rate_of_change");
+    expect(row("eks-detection")).toContain(`(${figures[0].rules})`);
+    expect(figures.slice(1).map((f) => f.rules)).toEqual(["dropout", "flatline", "drift"]);
+  });
+
   it("carry each Fault's own GET /alerts median and max, found by name", () => {
     for (const f of run.detection.faults) {
       const figure = figures.find((x) => x.fault === f.fault)!;

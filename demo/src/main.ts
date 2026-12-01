@@ -1,10 +1,11 @@
 // The page: draws the live Flight (src/live.ts) and wires its controls. All behaviour lives in the
 // tested modules; this file only reads their state and writes the DOM.
-import { alertSummary, announcements, number, tPlus, type Alert } from "./alerts";
+import { alertSummary, announcements, type Alert } from "./alerts";
 import { H, stripPath, W, yRange } from "./chart";
 import { scenarios, sensors } from "./config";
-import { flightSeconds, phaseAt } from "./flight";
-import { advance, ASCENT, FAULT_BUTTONS, inject, restart, startLive, type Live } from "./live";
+import { flightSeconds, phaseAt, phaseStart } from "./flight";
+import { fourDigits, tPlus } from "./format";
+import { advance, ASCENT, AUTOMATIC_FAULTS, FAULT_BUTTONS, inject, restart, startLive, type Live } from "./live";
 import { drawRecorded } from "./panels";
 
 const SEED = "demo";
@@ -25,7 +26,6 @@ const unitOf = (sensorId: string) => sensors.sensorTypes[sensorId.slice(sensorId
 
 // Phase bar: the whole Flight, with the Phases the live Flight skips hatched.
 const phasebar = $("#phasebar");
-const ascent = sensors.phases.findIndex((p) => p.name === "ascent");
 /** Labels for a phone, where a full name would not fit its segment. */
 const SHORT_LABELS: Record<string, string> = { pre_launch: "pre", ignition: "ign", engine_cutoff: "cutoff" };
 const phaseNames = sensors.phases.map((p) => p.name.replace("_", " "));
@@ -35,7 +35,7 @@ const phaseSpans = sensors.phases.map(({ name, durationSeconds }, i) => {
   span.dataset.full = phaseNames[i];
   span.title = phaseNames[i];
   span.style.width = `${(durationSeconds * 100_000) / END_MS}%`;
-  if (i < ascent) span.className = "skipped";
+  if (phaseStart(sensors, name) < ASCENT) span.className = "skipped";
   return span;
 });
 const marker = document.createElement("span");
@@ -79,6 +79,11 @@ for (const button of speedButtons) {
     for (const b of speedButtons) b.setAttribute("aria-pressed", String(b === button));
   });
 }
+
+$("#rate").textContent = String(sensors.rateHz);
+$("#automatic").textContent = AUTOMATIC_FAULTS.map(
+  ({ button, after }) => `${scenarios[button][0].sensor} ${button} at ascent +${after} s`,
+).join(", ");
 
 const status = $("#status");
 const faultButtons = FAULT_BUTTONS.map((name) => {
@@ -157,12 +162,12 @@ function drawCharts(now: number): void {
     chart.limits.setAttribute("y", String(top(lim.max) * H));
     chart.limits.setAttribute("height", String((top(lim.min) - top(lim.max)) * H));
     chart.max.style.top = `${top(lim.max) * 100}%`;
-    chart.max.textContent = `max ${number.format(lim.max)}`;
+    chart.max.textContent = `max ${fourDigits.format(lim.max)}`;
     chart.min.style.top = `${top(lim.min) * 100}%`;
-    chart.min.textContent = `min ${number.format(lim.min)}`;
+    chart.min.textContent = `min ${fourDigits.format(lim.min)}`;
     const last = points.at(-1);
     chart.value.textContent =
-      last && now - last.ts <= GAP_MS ? `${number.format(last.value)} ${chart.unit}` : "no reading";
+      last && now - last.ts <= GAP_MS ? `${fourDigits.format(last.value)} ${chart.unit}` : "no reading";
     const open = live.alerts.filter((a) => a.sensorId === chart.sensorId && a.closedAt === undefined);
     chart.root.classList.toggle("critical", open.some((a) => a.severity === "critical"));
     chart.root.classList.toggle("warning", open.some((a) => a.severity === "warning"));

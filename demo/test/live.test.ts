@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { advance, ASCENT, inject, restart, startLive, type Live } from "../src/live";
+import { advance, ASCENT, AUTOMATIC_FAULTS, FAULT_BUTTONS, inject, restart, startLive, type Live } from "../src/live";
+import { expectValid } from "./contracts";
 import { START } from "./flights";
 
 const MS = START * 1000;
@@ -189,5 +190,25 @@ describe("restart", () => {
     ]);
     advance(live, 2250);
     expect(live.alerts.map((a) => a.rule)).toEqual(["threshold", "rate_of_change"]);
+  });
+});
+
+describe("the live path against the contracts", () => {
+  // TypeScript simulator -> applyFaults -> detect -> applyEvents, with every Fault button pressed.
+  const live = at(startLive(START, "seed-1"), 70.4);
+  for (const button of FAULT_BUTTONS) inject(live, button);
+  at(live, 1000);
+
+  it("makes Batches that match http-batch.schema.json, faulted ones included", () => {
+    expect(live.batches).toHaveLength(140);
+    for (const batch of live.batches) expectValid("http-batch.schema.json", batch);
+  });
+
+  it("makes Alerts that match alert.schema.json once stored with their ttl", () => {
+    // Not vacuous: each automatic Fault and each button raised at least one Alert.
+    expect(live.alerts.length).toBeGreaterThanOrEqual(AUTOMATIC_FAULTS.length + FAULT_BUTTONS.length);
+    for (const alert of live.alerts) {
+      expectValid("alert.schema.json", { ...alert, ttl: Math.floor(alert.openedAt / 1000) + 7 * 86400 });
+    }
   });
 });

@@ -15,7 +15,7 @@ export interface RuleStore {
   rules: Map<string, RuleState>;
 }
 
-/** An empty store: one per Demo run, shared by all its Flights (keys carry the flightId). */
+/** An empty store: one per Flight, or one for several (keys carry the flightId). */
 export const newRuleStore = (): RuleStore => ({ phaseStarts: new Map(), rules: new Map() });
 
 /**
