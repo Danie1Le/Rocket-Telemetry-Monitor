@@ -1,9 +1,8 @@
 // The RECORDED panels (SPEC, "Recorded part"): the EKS run of 2026-11-30 replayed exactly as
 // saved (GLOSSARY.md, "Recorded run"). DOM only: the figures come from src/recorded.ts.
 import run from "virtual:recorded-run";
-import { number } from "./alerts";
-import { H, steps, stripPath, W } from "./chart";
-import type { Point } from "./rules";
+import { H, steps, stripPath, W, type PlotPoint } from "./chart";
+import { fourDigits } from "./format";
 import { chaosFigures, detectionFigures, RECORDED_TAG, sustainedFigures } from "./recorded";
 
 const RESULTS = "https://github.com/Danie1Le/Rocket-Telemetry-Monitor/blob/main/RESULTS.md";
@@ -21,13 +20,13 @@ const readySteps = (samples: Sample[]) => steps(samples.map((s) => ({ ts: s.t, v
  * (the plot has no value axis, so a drop to 0 would otherwise read as a drop to 1), and extra
  * marks under the line. `label` is the chart's text alternative.
  */
-function plot(title: string, points: Point[], end: number, label: string, marks: string): string {
+function plot(title: string, points: PlotPoint[], end: number, label: string, marks: string): string {
   const values = points.map((p) => p.value);
   const hi = Math.max(...values);
   // A little room above the max and below 0, so the stroke is not clipped at the edges.
   const d = stripPath(points, { from: 0, span: end, lo: -hi / 20, hi: hi * 1.1, w: W, h: H }, Infinity);
   return (
-    `<p class="small muted">${title} <span class="nowrap">(${number.format(Math.min(...values))} to ${number.format(hi)})</span></p>` +
+    `<p class="small muted">${title} <span class="nowrap">(${fourDigits.format(Math.min(...values))} to ${fourDigits.format(hi)})</span></p>` +
     `<div class="plot"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${label}">` +
     `${marks}<path class="data" d="${d}"/></svg></div>`
   );
@@ -55,7 +54,7 @@ function sustainedPanel(): string {
   const end = samples.at(-1)!.t;
   const loadEndLine = lines("load-end", [xOf(end)(loadEnd)]);
   const queue = samples.map((s) => ({ ts: s.t, value: s.queue }));
-  const peak = number.format(Math.max(...samples.map((s) => s.queue)));
+  const peak = fourDigits.format(Math.max(...samples.map((s) => s.queue)));
   const queueLabel = `Queue depth: ${samples[0].queue} at the start, a peak of ${peak}, ${samples.at(-1)!.queue} at the end.`;
   const readyLabel = `Ready processor replicas, ${range(samples.map((s) => s.ready))}.`;
   const body =
@@ -88,7 +87,7 @@ function detectionPanel(): string {
   // The bars are aria-hidden: the line under each says the same in words.
   const rows = figures.map(({ fault, rules, runs, opened, appeared, appearedMedian: median, appearedMax: max }) => {
     return (
-      `<li><p><span class="mono">${fault}</span> <span class="muted small">${rules.join(", ")} · ${runs}</span></p>` +
+      `<li><p><span class="mono">${fault}</span> <span class="muted small">${rules} · ${runs}</span></p>` +
       `<svg viewBox="0 0 ${W} 10" preserveAspectRatio="none" aria-hidden="true">` +
       `<rect width="${x(median)}" height="10"/><path d="M${x(median)} 5H${x(max)}M${x(max)} 0V10"/></svg>` +
       `<p class="mono small">in GET /alerts ${appeared} ` +

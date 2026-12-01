@@ -10,6 +10,9 @@ import sustained from "../results/2026-11-30/sustained-075504.json" with { type:
 /** Seconds from `start` (epoch seconds) to `t`, to 0.1 s. */
 const since = (start: number) => (t: number) => Math.round((t - start) * 10) / 10;
 
+/** The Rules in the processor's order (alerts.py: VALUE_RULES, then dropout), which RESULTS.md names them in. */
+const RULE_ORDER = ["threshold", "rate_of_change", "drift", "flatline", "dropout"];
+
 /** Python's statistics.median, which scripts/measure.py summarizes the detection runs with. */
 function median(values: number[]): number {
   const sorted = [...values].sort((a, b) => a - b);
@@ -33,7 +36,7 @@ function detectionOf(fault: string) {
   const stat = (field: "opened" | "appeared", f: (v: number[]) => number) => round1(f(rows.map((r) => r[field])));
   return {
     fault,
-    rules: [...new Set(rows.map((r) => r.rule))],
+    rules: [...new Set(rows.map((r) => r.rule))].sort((a, b) => RULE_ORDER.indexOf(a) - RULE_ORDER.indexOf(b)),
     runs: new Set(rows.map((r) => r.run)).size,
     openedMedian: stat("opened", median),
     openedMax: stat("opened", (v) => Math.max(...v)),

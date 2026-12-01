@@ -3,7 +3,7 @@
 // The fixtures are generated, never committed: `npm run golden` writes them (CI does it before the
 // tests), so they always come from the Python code in this checkout.
 import { describe, expect, it } from "vitest";
-import { scenarios, sensors } from "../src/config";
+import { byFileName, scenarios, sensors } from "../src/config";
 import { detect, newRuleStore } from "../src/detect";
 import type { Batch } from "../src/flight";
 import type { AlertEvent } from "../src/rules";
@@ -14,11 +14,7 @@ interface Golden {
   events: AlertEvent[];
 }
 
-const goldens: Record<string, Golden> = Object.fromEntries(
-  Object.entries(import.meta.glob<Golden>("./golden/*.json", { eager: true, import: "default" })).map(
-    ([path, golden]) => [path.slice(path.lastIndexOf("/") + 1, -".json".length), golden],
-  ),
-);
+const goldens = byFileName(import.meta.glob<Golden>("./golden/*.json", { eager: true, import: "default" }), ".json");
 
 describe("golden Alert events", () => {
   it("cover every scenario", () => {

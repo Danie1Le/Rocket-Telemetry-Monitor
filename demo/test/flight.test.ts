@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { sensors } from "../src/config";
-import { flightSeconds, makeBatch, phaseAt, startFlight } from "../src/flight";
+import { flightSeconds, makeBatch, phaseAt, phaseStart, startFlight } from "../src/flight";
 import { expectValid } from "./contracts";
 import { START, batchAt, flight, valuesOf } from "./flights";
 
@@ -22,6 +22,17 @@ describe("Flight schedule", () => {
 
   it.each([-1, 180, 1000])("has no phase at offset %i, outside the Flight", (offset) => {
     expect(phaseAt(sensors, offset)).toBeNull();
+  });
+});
+
+describe("phaseStart", () => {
+  it.each([
+    ["pre_launch", 0],
+    ["ignition", 30],
+    ["ascent", 40],
+    ["engine_cutoff", 160],
+  ] as const)("starts %s at %i s", (name, seconds) => {
+    expect(phaseStart(sensors, name)).toBe(seconds);
   });
 });
 

@@ -27,7 +27,7 @@
         <div class="section-head">
           <h2 id="live-title">LIVE IN YOUR BROWSER</h2>
           <p class="muted">
-            The simulator and the Rules run in this tab: engine-1's five sensors at 10 Readings/s, one Batch per second.
+            The simulator and the Rules run in this tab: engine-1's five sensors at <span id="rate"></span> Readings/s, one Batch per second.
           </p>
         </div>
 
@@ -57,7 +57,7 @@
               <div id="faults" class="row faults" role="group" aria-labelledby="faults-title"></div>
               <p id="status" class="muted small" role="status"></p>
               <p class="muted small">
-                Automatic Faults: chamber_temp spike at ascent +8 s, tank_pressure dropout at ascent +18 s.
+                Automatic Faults: <span id="automatic"></span>.
               </p>
             </div>
 

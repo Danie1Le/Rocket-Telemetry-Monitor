@@ -2,12 +2,10 @@
 // typed in (SPEC, "Recorded part"). test/recorded.test.ts holds each one to its RESULTS.md row.
 import type { RecordedRun } from "../recorded-run";
 import { sensors } from "./config";
+import { count, seconds } from "./format";
 
 /** The tag on every RECORDED panel. */
 export const RECORDED_TAG = "RECORDED · EKS run 2026-11-30";
-
-const count = new Intl.NumberFormat("en-US");
-const seconds = (s: number) => `${s.toFixed(1)} s`;
 
 /**
  * Throughput, p95, failed and dropped. A load batch is one engine-second of every sensor type at
@@ -35,13 +33,14 @@ export function chaosFigures(c: RecordedRun["chaos"]): string[] {
 }
 
 /**
- * Per Fault: its Rules, the runs that saw an Alert, and median / max of openedAt and of GET /alerts
+ * Per Fault: its Rules, worded as RESULTS.md does ("threshold and rate_of_change"), the runs that saw
+ * an Alert, and median / max of openedAt and of GET /alerts
  * (as text, plus the GET /alerts numbers for the bars, so a Fault's bar and words come from one record).
  */
 export function detectionFigures(d: RecordedRun["detection"]) {
   return d.faults.map((f) => ({
     fault: f.fault,
-    rules: f.rules,
+    rules: new Intl.ListFormat("en").format(f.rules),
     runs: f.runs === d.runs ? `${d.runs} runs` : `${f.runs} of ${d.runs} runs`,
     opened: `${seconds(f.openedMedian)} / ${seconds(f.openedMax)}`,
     appeared: `${seconds(f.appearedMedian)} / ${seconds(f.appearedMax)}`,

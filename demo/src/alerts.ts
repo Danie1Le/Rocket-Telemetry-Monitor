@@ -1,5 +1,6 @@
 // The Alert list: Alert events folded into Alerts, as the processor writes them to its alerts
 // table (processor/src/processor/alerts.py, `_write`), minus the table's ttl.
+import { fourDigits, tPlus } from "./format";
 import type { AlertEvent } from "./rules";
 
 type Opened = Extract<AlertEvent, { event: "open" }>;
@@ -29,18 +30,12 @@ export function applyEvents(alerts: Alert[], events: AlertEvent[]): Alert[] {
   return [...byKey.values()];
 }
 
-/** Significant-digit formatting shared by the page's readings and Alert lines. */
-export const number = new Intl.NumberFormat("en-US", { maximumSignificantDigits: 4 });
-
-/** Flight time as the page shows it: `T+48.0 s`. */
-export const tPlus = (ms: number) => `T+${(ms / 1000).toFixed(1)} s`;
-
 /**
  * The Alert list's detail line. A dropout has no peak (`peakValue` null), so its own `detail`
  * stands in for one; times are flight time from `flightStartMs`.
  */
 export function alertSummary(a: Alert, flightStartMs: number, unit: string): string {
-  const what = a.peakValue === null ? a.detail : `peak ${number.format(a.peakValue)} ${unit}`;
+  const what = a.peakValue === null ? a.detail : `peak ${fourDigits.format(a.peakValue)} ${unit}`;
   const closed = a.closedAt === undefined ? "" : ` · closed ${tPlus(a.closedAt - flightStartMs)}`;
   return `${what} · opened ${tPlus(a.openedAt - flightStartMs)}${closed}, in your browser`;
 }

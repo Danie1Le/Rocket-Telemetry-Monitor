@@ -4,16 +4,20 @@ import { applyEvents, type Alert } from "./alerts";
 import { scenarios, sensors, type Fault } from "./config";
 import { detect, newRuleStore, type RuleStore } from "./detect";
 import { applyFaults } from "./faults";
-import { flightSeconds, makeBatch, startFlight, type Batch, type Flight } from "./flight";
+import { flightSeconds, makeBatch, phaseStart, startFlight, type Batch, type Flight } from "./flight";
 
 /** Seconds from a Flight's start to ascent. The live Flight skips pre_launch and ignition: the Rules wait out their grace anyway. */
-export const ASCENT = sensors.phases
-  .slice(0, sensors.phases.findIndex((p) => p.name === "ascent"))
-  .reduce((sum, p) => sum + p.durationSeconds, 0);
+export const ASCENT = phaseStart(sensors, "ascent");
 
 /** The Fault buttons. Each injects the Fault of scenarios/<button>.yaml: same engine-1 sensor, kind and duration. */
 export const FAULT_BUTTONS = ["spike", "dropout", "stuck", "drift"] as const;
 export type FaultButton = (typeof FAULT_BUTTONS)[number];
+
+/** The Faults every live Flight starts with: a button's scenario, `after` seconds after ascent begins. */
+export const AUTOMATIC_FAULTS: readonly { button: FaultButton; after: number }[] = [
+  { button: "spike", after: 8 },
+  { button: "dropout", after: 18 },
+];
 
 /** One running Flight and everything the page shows of it. */
 export interface Live {
@@ -36,13 +40,13 @@ export interface Live {
 
 /**
  * A Flight starting at epoch second `start`, at the beginning of ascent, with the two automatic
- * Faults: the spike scenario's at ascent +8 s and the dropout scenario's at ascent +18 s.
+ * Faults (AUTOMATIC_FAULTS).
  */
 export function startLive(start: number, seed: string, speed: Live["speed"] = 1): Live {
   return {
     seed,
     flight: startFlight(start, seed),
-    faults: [scenarioFault("spike", ASCENT + 8), scenarioFault("dropout", ASCENT + 18)],
+    faults: AUTOMATIC_FAULTS.map(({ button, after }) => scenarioFault(button, ASCENT + after)),
     store: newRuleStore(),
     batches: [],
     alerts: [],
