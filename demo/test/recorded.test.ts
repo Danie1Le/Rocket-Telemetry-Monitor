@@ -4,6 +4,7 @@ import results from "../../RESULTS.md?raw";
 import chaos from "../../results/2026-11-30/chaos-081036.json";
 import detection from "../../results/2026-11-30/detection-092734.json";
 import sustained from "../../results/2026-11-30/sustained-075504.json";
+import { scenarios } from "../src/config";
 import { chaosFigures, detectionFigures, sustainedFigures } from "../src/recorded";
 
 /** RESULTS.md's row with this anchor, without code backticks (the page shows plain text). */
@@ -80,14 +81,17 @@ describe("Detection figures", () => {
 });
 
 describe("the shipped Recorded run", () => {
-  const shipped = JSON.stringify(run);
-  // Every pod name and every value describing where the run happened (hosts, URLs, contexts).
-  const hidden = [
-    ...chaos.kills.map((k) => k.pod.slice("pod/".length)),
-    ...[sustained, chaos, detection].flatMap((file) => Object.values(file.environment).flat()),
-  ].filter((value) => typeof value === "string" && value.length > 3) as string[];
+  /** Every string anywhere in `value`, however deeply nested. */
+  const stringsIn = (value: unknown): string[] =>
+    typeof value === "string" ? [value] : value && typeof value === "object" ? Object.values(value).flatMap(stringsIn) : [];
 
-  it.each(["compute.internal", "amazonaws", "http", "pod/", "processor-", ...hidden])("has no %s", (value) => {
-    expect(shipped).not.toContain(value);
+  // The results files hold hostnames, URLs and pod names, in whole or in part, in any case. An allowlist
+  // catches every such leak; a denylist of the known values misses a hostname without its domain.
+  const allowed = new Set([...Object.keys(scenarios), "threshold", "rate_of_change", "drift", "flatline", "dropout"]);
+
+  it("holds only Fault and Rule names as text", () => {
+    const strings = stringsIn(run);
+    expect(strings.length).toBeGreaterThan(0);
+    expect(strings.filter((s) => !allowed.has(s))).toEqual([]);
   });
 });
