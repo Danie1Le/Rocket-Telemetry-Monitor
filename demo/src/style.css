@@ -1,0 +1,390 @@
+/* Calm mission-control look, matching the README video: dark ground, cyan data, amber accents, red for critical. System fonts only. */
+:root {
+  --bg: #070b12;
+  --panel: #0d141d;
+  --line: #1c2733;
+  --text: #e6edf3;
+  --muted: #93a1b1;
+  --cyan: #4cc9f0;
+  --amber: #f5b041;
+  --red: #ff6b6b;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: ui-monospace, "Cascadia Mono", "SF Mono", Consolas, monospace;
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 15px/1.5 var(--sans);
+}
+
+a {
+  color: var(--cyan);
+}
+
+:focus-visible {
+  outline: 2px solid var(--amber);
+  outline-offset: 2px;
+}
+
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+
+.mono {
+  font-family: var(--mono);
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.small {
+  font-size: 13px;
+}
+
+.banner {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 8px 16px;
+  background: #151006;
+  border-bottom: 1px solid var(--amber);
+  font-size: 13px;
+}
+
+.banner a {
+  color: var(--amber);
+}
+
+.masthead,
+main {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 0 16px;
+}
+
+.masthead {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 16px;
+  padding-top: 20px;
+  padding-bottom: 20px;
+}
+
+.masthead h1 {
+  font: 600 14px var(--mono);
+  letter-spacing: 0.25em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.masthead p {
+  overflow-wrap: anywhere;
+}
+
+.section-head,
+.clock {
+  margin-bottom: 16px;
+}
+
+.section-head h2 {
+  font: 600 18px var(--mono);
+  letter-spacing: 0.12em;
+  color: var(--cyan);
+}
+
+.big {
+  font-size: 28px;
+  font-weight: 600;
+}
+
+.phase-name {
+  color: var(--amber);
+}
+
+.phasebar {
+  display: flex;
+  position: relative;
+  height: 24px;
+  margin-top: 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  overflow: hidden;
+  font: 11px/22px var(--mono);
+}
+
+.phasebar span {
+  flex: none;
+  padding: 0 6px;
+  overflow: hidden;
+  white-space: nowrap;
+  border-right: 1px solid var(--line);
+  color: var(--muted);
+}
+
+.phasebar span::before {
+  content: attr(data-full);
+}
+
+.phasebar .skipped {
+  background: repeating-linear-gradient(135deg, transparent 0 6px, #111a24 6px 12px);
+}
+
+.phasebar .current {
+  color: var(--text);
+  background: #10202b;
+}
+
+/* After .current, so a label that does not fit stays hidden even for the current Phase. */
+.phasebar .unlabelled {
+  color: transparent;
+}
+
+.phasebar .now {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  padding: 0;
+  border: 0;
+  background: var(--cyan);
+}
+
+.live-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 16px;
+  padding-bottom: 32px;
+}
+
+.charts,
+.side {
+  display: grid;
+  gap: 12px;
+  align-content: start;
+}
+
+.panel,
+.chart {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 12px;
+  margin: 0;
+}
+
+.chart figcaption {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font: 13px var(--mono);
+}
+
+/* The line takes its colour from `color`, so one rule tints the value and the line. */
+.chart :is(.value, .data) {
+  color: var(--cyan);
+}
+
+.chart.warning :is(.value, .data) {
+  color: var(--amber);
+}
+
+.chart.critical :is(.value, .data) {
+  color: var(--red);
+}
+
+.plot {
+  position: relative;
+  height: 96px;
+  margin-top: 6px;
+}
+
+.plot svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.plot .limits {
+  fill: #12212c;
+}
+
+.plot .data {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.plot .tick {
+  position: absolute;
+  right: 4px;
+  font: 11px var(--mono);
+  color: var(--muted);
+  transform: translateY(-50%);
+}
+
+h3 {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-bottom: 8px;
+}
+
+h3:not(:first-child) {
+  margin-top: 16px;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+button {
+  min-height: 40px;
+  padding: 6px 12px;
+  border: 1px solid #2b3a4a;
+  border-radius: 6px;
+  background: #111b26;
+  color: var(--text);
+  font: 14px var(--sans);
+  cursor: pointer;
+}
+
+button:hover:not(:disabled) {
+  border-color: var(--cyan);
+}
+
+button[aria-pressed="true"] {
+  border-color: var(--cyan);
+  background: #0f2a36;
+  color: var(--cyan);
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.faults {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.faults button small {
+  display: block;
+  font: 11px var(--mono);
+  color: var(--muted);
+}
+
+#status {
+  min-height: 1.5em;
+  margin: 8px 0 4px;
+}
+
+.alerts {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.alerts li {
+  padding: 8px 10px;
+  border-left: 3px solid var(--amber);
+  background: #0a1017;
+  border-radius: 4px;
+  font-size: 13px;
+}
+
+.alerts li.critical {
+  border-left-color: var(--red);
+}
+
+.alerts li.closed {
+  opacity: 0.8;
+}
+
+.alerts .what {
+  font-family: var(--mono);
+}
+
+.nowrap {
+  white-space: nowrap;
+}
+
+.alerts .sev {
+  font-weight: 700;
+  color: var(--amber);
+}
+
+.alerts .critical .sev {
+  color: var(--red);
+}
+
+.alerts .state {
+  float: right;
+  font: 600 11px var(--mono);
+  color: var(--muted);
+}
+
+.alerts .open .state {
+  color: var(--text);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (max-width: 760px) {
+  .phasebar span {
+    padding: 0 2px;
+  }
+
+  .phasebar span::before {
+    content: attr(data-short);
+  }
+
+  .live-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* Phone: sparklines. */
+  .plot {
+    height: 44px;
+  }
+
+  .plot .tick {
+    display: none;
+  }
+
+  .chart {
+    padding: 8px 10px;
+  }
+
+  .big {
+    font-size: 22px;
+  }
+}
