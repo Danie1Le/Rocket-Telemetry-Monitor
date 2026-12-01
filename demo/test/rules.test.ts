@@ -2,8 +2,7 @@
 // series and expected values, so the TypeScript Rules are held to the Python suite's coverage.
 import { describe, expect, it } from "vitest";
 import { scenarios, sensors, type Limits, type PhaseName } from "../src/config";
-import type { Reading } from "../src/flight";
-import { drift, dropout, flatline, rateOfChange, threshold, type AlertEvent, type Context, type Rule, type RuleState } from "../src/rules";
+import { drift, dropout, flatline, rateOfChange, threshold, type AlertEvent, type Context, type Point, type Rule, type RuleState } from "../src/rules";
 import { expectValid } from "./contracts";
 
 const FLIGHT_ID = "20261109T140300Z-7f3a";
@@ -24,6 +23,18 @@ const CTX = ctxAt();
 /** State goes through JSON between calls, as it does through Valkey in the processor. */
 const roundTrip = (state: RuleState): RuleState => JSON.parse(JSON.stringify(state));
 
+/** Calls a Rule once per [readings, ctx], starting from {}, and returns all its events. */
+function feed(rule: Rule, calls: [Point[], Context][], config = sensors): AlertEvent[] {
+  let state: RuleState = {};
+  const events: AlertEvent[] = [];
+  for (const [readings, ctx] of calls) {
+    const [next, raised] = rule(config, roundTrip(state), readings, ctx);
+    state = next;
+    events.push(...raised);
+  }
+  return events;
+}
+
 /**
  * Feeds a fixed series to a Rule at rateHz, one call per second, and returns its events.
  * deliveries > 1 redelivers every second that many times in a row.
@@ -37,21 +48,14 @@ function runRule(
   deliveries = 1,
 ): AlertEvent[] {
   const hz = sensors.rateHz;
-  let state: RuleState = {};
-  const events: AlertEvent[] = [];
-  for (let n = 0; n * hz < values.length; n++) {
+  const calls = Array.from({ length: Math.ceil(values.length / hz) }, (_, n): [Point[], Context][] => {
     const second = SECOND + n;
     const readings = values
       .slice(n * hz, n * hz + hz)
       .map((value, j) => ({ ts: second * 1000 + Math.floor((j * 1000) / hz), value }));
-    const ctx = ctxAt(phase, secondsInPhase + n, second, sensorId);
-    for (let d = 0; d < deliveries; d++) {
-      const [next, raised] = rule(sensors, roundTrip(state), readings, ctx);
-      state = next;
-      events.push(...raised);
-    }
-  }
-  return events;
+    return Array(deliveries).fill([readings, ctxAt(phase, secondsInPhase + n, second, sensorId)]);
+  });
+  return feed(rule, calls.flat());
 }
 
 /** Normal readings at the edge of noise, alternating, so consecutive readings move as fast as noise ever moves them. */
@@ -59,7 +63,7 @@ const normal = (lim: Limits, seconds: number): number[] =>
   Array.from({ length: seconds * 10 }, (_, i) => lim.nominal + lim.noise * (-1) ** i);
 
 /** 10 readings of `value` in second SECOND + n. */
-const steady = (n: number, value: number): Pick<Reading, "ts" | "value">[] =>
+const steady = (n: number, value: number): Point[] =>
   Array.from({ length: 10 }, (_, j) => ({ ts: MS + n * 1000 + j * 100, value }));
 
 /** Builds the stored Alert from its open and close events and checks it against contracts/alert.schema.json. */
@@ -135,7 +139,6 @@ describe("threshold and rate_of_change", () => {
 });
 
 describe("threshold", () => {
-
   it("below min matches the Alert contract", () => {
     const low = [3050, 2900, 3000, ...Array(7).fill(3050)];
     const [opened, , closed] = runRule(threshold, [...Array(10).fill(3300), ...low, ...Array(10).fill(3300)]);
@@ -202,14 +205,7 @@ describe("threshold", () => {
       [["open", MS, undefined], ["close", MS, MS + 3000]],
     ],
   ])("skips seconds at or before the last reading: %s", (_, seconds, expected) => {
-    let state: RuleState = {};
-    const events: AlertEvent[] = [];
-    for (const [n, value] of seconds) {
-      const [next, raised] = threshold(sensors, state, steady(n, value), CTX);
-      state = next;
-      events.push(...raised);
-    }
-    expect(summary(events)).toEqual(expected);
+    expect(summary(feed(threshold, seconds.map(([n, value]) => [steady(n, value), CTX])))).toEqual(expected);
   });
 
   it("measures the peak against the opening Phase's nominal", () => {
@@ -343,15 +339,14 @@ describe("drift", () => {
       ...normal(ignition, 20),
       ...normal(ASCENT, 30).map((v, i) => v + gap * Math.max(0, 1 - i / 10 / ramp)),
     ];
-    let state: RuleState = {};
-    const events: AlertEvent[] = [];
-    for (let n = 0; n < 50; n++) {
-      const [phase, into]: [PhaseName, number] = n < 20 ? ["ignition", 20 + n] : ["ascent", ascentStartsAt + n - 20];
-      const readings = values.slice(n * 10, n * 10 + 10).map((value, j) => ({ ts: MS + n * 1000 + j * 100, value }));
-      const [next, raised] = drift(sensors, state, readings, ctxAt(phase, into, SECOND + n));
-      state = next;
-      events.push(...raised);
-    }
+    const events = feed(
+      drift,
+      Array.from({ length: 50 }, (_, n): [Point[], Context] => {
+        const [phase, into]: [PhaseName, number] = n < 20 ? ["ignition", 20 + n] : ["ascent", ascentStartsAt + n - 20];
+        const readings = values.slice(n * 10, n * 10 + 10).map((value, j) => ({ ts: MS + n * 1000 + j * 100, value }));
+        return [readings, ctxAt(phase, into, SECOND + n)];
+      }),
+    );
     expect(events.some((e) => e.event === "open")).toBe(opens);
   });
 
@@ -363,15 +358,13 @@ describe("drift", () => {
   it("sums its window like Python's sum(), not a plain running sum", () => {
     // From 7 seconds of this value on, a plain running sum puts the mean back within tolerance
     // (closing the Alert); Python's compensated sum keeps it 1 ulp outside. Expected from rules.py.
-    const values = Array.from({ length: 20 }, () => 0.10000000000000002);
-    let state: RuleState = {};
-    const events: AlertEvent[] = [];
-    values.forEach((value, n) => {
-      const ctx = ctxAt("pre_launch", 20 + n, SECOND + n, "engine-1.fuel_flow");
-      const [next, raised] = drift(sensors, state, [{ ts: MS + n * 1000, value }], ctx);
-      state = next;
-      events.push(...raised);
-    });
+    const events = feed(
+      drift,
+      Array.from({ length: 20 }, (_, n): [Point[], Context] => [
+        [{ ts: MS + n * 1000, value: 0.10000000000000002 }],
+        ctxAt("pre_launch", 20 + n, SECOND + n, "engine-1.fuel_flow"),
+      ]),
+    );
 
     expect(summary(events)).toEqual([["open", MS, undefined]]);
   });
@@ -421,16 +414,11 @@ describe.each([
  * corrupt readings only, - = missing. State goes through JSON.
  */
 function runDropout(batches: [number, string][], config = sensors, secondsInPhase = 10): AlertEvent[] {
-  let state: RuleState = {};
-  const events: AlertEvent[] = [];
-  for (const [n, kind] of batches) {
-    const readings = kind === "P" ? [{ ts: MS + n * 1000, value: 340 }] : [];
-    const ctx = ctxAt("ascent", secondsInPhase + n, SECOND + n, "engine-1.tank_pressure", kind === "C" ? 3 : 0);
-    const [next, raised] = dropout(config, roundTrip(state), readings, ctx);
-    state = next;
-    events.push(...raised);
-  }
-  return events;
+  const calls = batches.map(([n, kind]): [Point[], Context] => [
+    kind === "P" ? [{ ts: MS + n * 1000, value: 340 }] : [],
+    ctxAt("ascent", secondsInPhase + n, SECOND + n, "engine-1.tank_pressure", kind === "C" ? 3 : 0),
+  ]);
+  return feed(dropout, calls, config);
 }
 const inOrder = (kinds: string): [number, string][] => [...kinds].map((kind, n) => [n, kind]);
 

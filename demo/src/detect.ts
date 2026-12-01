@@ -15,6 +15,7 @@ export interface RuleStore {
   rules: Map<string, RuleState>;
 }
 
+/** An empty store: one per Demo run, shared by all its Flights (keys carry the flightId). */
 export const newRuleStore = (): RuleStore => ({ phaseStarts: new Map(), rules: new Map() });
 
 /**
@@ -41,7 +42,7 @@ export function detect(
   const events: AlertEvent[] = [];
   for (const sensorType of Object.keys(config.sensorTypes)) {
     const sensorId = `${batch.engineId}.${sensorType}`;
-    const readings = batch.readings.filter((r) => r.sensorId === sensorId).map(({ ts, value }) => ({ ts, value }));
+    const readings = batch.readings.filter((r) => r.sensorId === sensorId);
     const ctx = { flightId, sensorId, phase, secondsInPhase: second - start, second, corrupt: rejectedCounts[sensorId] ?? 0 };
     const toRun = { ...(readings.length > 0 ? VALUE_RULES : {}), dropout };
     for (const [name, rule] of Object.entries(toRun)) {

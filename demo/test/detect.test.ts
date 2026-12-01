@@ -17,12 +17,13 @@ const SPIKE = CHAMBER.nominal + CHAMBER.max - CHAMBER.min + CHAMBER.maxRatePerSe
 
 /**
  * The Batch for second n of a Flight's ascent: every sensor normal, alternating at the edge of
- * noise, except chamber_temp at SPIKE in `spike` seconds and the sensor types in `missing`.
+ * noise, except chamber_temp at SPIKE in `spike` seconds and the sensor types in `missing` or
+ * `corrupt` (ingest drops corrupt readings, so a corrupt sensor is also absent from the Batch).
  */
-function batch(n: number, { spike = [] as number[], missing = [] as string[] } = {}): Batch {
+function batch(n: number, { spike = [] as number[], missing = [] as string[], corrupt = [] as string[] } = {}): Batch {
   const second = SECOND + n;
   const readings = Object.entries(sensors.sensorTypes)
-    .filter(([type]) => !missing.includes(type))
+    .filter(([type]) => !missing.includes(type) && !corrupt.includes(type))
     .flatMap(([type, spec]) => {
       const lim = spec.phases.ascent;
       return Array.from({ length: 10 }, (_, j) => ({
@@ -37,8 +38,12 @@ function batch(n: number, { spike = [] as number[], missing = [] as string[] } =
   return made;
 }
 
-function record(store: RuleStore, batches: Batch[]): AlertEvent[] {
-  return batches.flatMap((b) => detect(sensors, store, b));
+/** What ingest reports for a Batch whose `corrupt` sensor types it dropped: 10 readings each. */
+const rejected = (corrupt: string[]): Record<string, number> =>
+  Object.fromEntries(corrupt.map((type) => [`engine-1.${type}`, 10]));
+
+function record(store: RuleStore, batches: Batch[], rejectedCounts: Record<string, number> = {}): AlertEvent[] {
+  return batches.flatMap((b) => detect(sensors, store, b, rejectedCounts));
 }
 
 describe("detect", () => {
@@ -94,5 +99,50 @@ describe("detect", () => {
 
     // The other Flight's ascent starts at its own first second, so the spike is within grace.
     expect(detect(sensors, store, other)).toEqual([]);
+  });
+
+  it("raises no dropout for a sensor that is present but corrupt", () => {
+    const store = newRuleStore();
+    const corrupt = ["tank_pressure"];
+    const events = record(
+      store,
+      [0, 1, 2, 3, 4, 5].map((n) => batch(n, { missing: ["fuel_flow"], corrupt })),
+      rejected(corrupt),
+    );
+    events.push(...record(store, [batch(6)]));
+
+    expect(events.map((e) => [e.event, e.sensorId, e.rule, "closedAt" in e ? e.closedAt : e.openedAt])).toEqual([
+      ["open", "engine-1.fuel_flow", "dropout", MS],
+      ["close", "engine-1.fuel_flow", "dropout", MS + 6000],
+    ]);
+  });
+
+  it("raises the same Alerts when seconds arrive out of order", () => {
+    const flight = Array.from({ length: 16 }, (_, n) => batch(n, { spike: [10, 11] }));
+    const inOrder = record(newRuleStore(), flight);
+    // second 1 before 0, and 12 (back to normal) before 11 (still spiking)
+    const late = [1, 0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 11, 13, 14, 15].map((n) => flight[n]);
+
+    expect(record(newRuleStore(), late)).toEqual(inOrder);
+    // threshold and rate_of_change each open and close once
+    expect(inOrder.map((e) => [e.event, e.rule])).toEqual([
+      ["open", "threshold"],
+      ["open", "rate_of_change"],
+      ["close", "threshold"],
+      ["close", "rate_of_change"],
+    ]);
+  });
+
+  it("opens a dropout on every sensor for an empty Batch, in sensors.yaml order", () => {
+    const everyType = Object.keys(sensors.sensorTypes);
+    const empty = [2, 3, 4, 5].map((n) => batch(n, { missing: everyType }));
+    expect(empty.every((b) => b.readings.length === 0)).toBe(true);
+
+    const events = record(newRuleStore(), [batch(0), batch(1), ...empty, batch(6)]);
+
+    expect(events.map((e) => [e.event, e.sensorId, e.rule, "closedAt" in e ? e.closedAt : e.openedAt])).toEqual([
+      ...everyType.map((t) => ["open", `engine-1.${t}`, "dropout", MS + 2000]),
+      ...everyType.map((t) => ["close", `engine-1.${t}`, "dropout", MS + 6000]),
+    ]);
   });
 });
