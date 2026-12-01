@@ -75,6 +75,8 @@ jobs:
       - run: npm run typecheck
       # Golden Alert events from the Python simulator and processor in this commit (ADR 0002).
       - run: npm run golden
+      - run: uv run --project ../processor ruff check ../scripts/golden_alerts.py
+      - run: uv run --project ../processor ruff format --check ../scripts/golden_alerts.py
       - run: npm test
       - run: npm run build
 

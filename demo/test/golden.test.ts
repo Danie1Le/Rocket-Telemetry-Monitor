@@ -27,6 +27,15 @@ describe("golden Alert events", () => {
     );
   });
 
+  // A fixture that silently came out empty would let an equally empty port pass. none and corrupt
+  // legitimately raise no Alert (corrupt Readings never reach the Rules); every other scenario must open one.
+  it.each(Object.keys(scenarios))("%s: the fixture has Batches, and Alerts when the scenario faults", (name) => {
+    const { batches, events } = goldens[name];
+    expect(batches.length).toBeGreaterThan(0);
+    const quiet = name === "none" || name === "corrupt";
+    expect(events.some((event) => event.event === "open")).toBe(!quiet);
+  });
+
   // Exact equality, no float tolerance: both sides do the same IEEE-754 double operations in the same
   // order, and the port mirrors the two places Python's arithmetic differs from naive JS (sum() and :g).
   it.each(Object.keys(scenarios))("%s: the TypeScript Rules raise the processor's events", (name) => {

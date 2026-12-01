@@ -8,6 +8,11 @@ themselves are the processor's own code. Writes <out>/<scenario>.json with each 
 processor sees it (ingest's view: valid readings, plus rejectedCounts) and every Alert event
 (open, peak, close) in order.
 
+Real: the simulator, `alerts.record`, `alerts.detect`, the Rules, phase starts and rule state.
+Re-implemented or stubbed: Valkey, the DynamoDB `_write`, the ingest validation (`ingest()`) and the
+SQS message shape (`message()`). So ingest checks and DynamoDB's conditional peak/close writes are
+out of the golden's scope; in-order, single-writer replay makes them equivalent today.
+
 Run with `npm run golden` in demo/.
 """
 
