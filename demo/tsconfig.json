@@ -13,5 +13,5 @@
     "verbatimModuleSyntax": true,
     "skipLibCheck": true
   },
-  "include": ["src", "test", "vite.config.ts", "recorded-run.ts"]
+  "include": ["src", "test", "smoke", "playwright.config.ts", "vite.config.ts", "recorded-run.ts"]
 }

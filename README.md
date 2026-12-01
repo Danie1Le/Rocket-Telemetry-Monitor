@@ -3,11 +3,13 @@
 [![ci](https://github.com/Danie1Le/Rocket-Telemetry-Monitor/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Danie1Le/Rocket-Telemetry-Monitor/actions/workflows/ci.yml?query=branch%3Amain)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
+**[Live demo](https://danie1le.github.io/Rocket-Telemetry-Monitor/)**: it runs in your browser and replays the recorded EKS run.
+
 Telemetry Monitor is a small streaming pipeline that watches telemetry from a simulated launch vehicle and raises Alerts when it detects anomalies.
 
-[![A 22-second video of the EKS run: a chamber_temp spike raising an Alert, the pipeline, 2,000 readings/s at 11.27 ms p95, chaos with 21 processor pods force-deleted and 15,005 / 15,005 stored readings items, and detection times per fault.](docs/img/demo.jpg)](docs/img/demo.mp4)
+https://github.com/user-attachments/assets/5f6dad95-3433-41ab-9fbf-59a20f1614b6
 
-The video shows the EKS run of 2026-11-30 (click to play). Every number in it comes from the [EKS rows in RESULTS.md](RESULTS.md#eks-note).
+The video shows the EKS run of 2026-11-30. Every number in it comes from the [EKS rows in RESULTS.md](RESULTS.md#eks-note). [Download the video](docs/img/demo.mp4).
 
 The simulator posts sensor Readings over HTTP. An ingest service (Java) validates them and queues them on SQS. A processor (Python) stores them in DynamoDB, runs anomaly Rules and records Alerts, which `GET /alerts` serves. Everything runs on Kubernetes (kind), with the queue, tables and topics emulated locally. The same manifests can also target real AWS.
 

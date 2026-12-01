@@ -58,3 +58,4 @@ node_modules/
 dist/
 # Golden Alert events, generated from the Python code by `npm run golden` (about 6 MB)
 demo/test/golden/
+demo/test-results/
