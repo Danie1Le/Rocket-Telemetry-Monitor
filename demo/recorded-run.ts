@@ -2,10 +2,10 @@
 // results, read at build time. Only this extract ships, through the `virtual:recorded-run` module
 // in vite.config.ts; the files themselves hold hostnames, URLs and pod names, so never import this
 // file from src/.
-import chaos from "../results/2026-11-30/chaos-081036.json";
-import detection from "../results/2026-11-30/detection-092734.json";
-import k6 from "../results/2026-11-30/sustained-075504-k6-summary.json";
-import sustained from "../results/2026-11-30/sustained-075504.json";
+import chaos from "../results/2026-11-30/chaos-081036.json" with { type: "json" };
+import detection from "../results/2026-11-30/detection-092734.json" with { type: "json" };
+import k6 from "../results/2026-11-30/sustained-075504-k6-summary.json" with { type: "json" };
+import sustained from "../results/2026-11-30/sustained-075504.json" with { type: "json" };
 
 /** Seconds from `start` (epoch seconds) to `t`, to 0.1 s. */
 const since = (start: number) => (t: number) => Math.round((t - start) * 10) / 10;

@@ -1,6 +1,6 @@
 import { defineConfig, type Plugin } from "vite";
 import { parse } from "yaml";
-import { recordedRun } from "./recorded-run";
+import { recordedRun } from "./recorded-run.ts";
 
 /** Turns an imported .yaml file into its parsed data at build time, so the page never fetches config (ADR 0002). */
 const yaml: Plugin = {
