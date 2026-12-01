@@ -7,10 +7,9 @@ import { scenarios, sensors } from "../src/config";
 import { detect, newRuleStore } from "../src/detect";
 import type { Batch } from "../src/flight";
 import type { AlertEvent } from "../src/rules";
-import { expectValid } from "./contracts";
+import { expectValid, storedAlerts } from "./contracts";
 
 interface Golden {
-  flightId: string;
   batches: { batch: Batch; rejectedCounts: Record<string, number> }[];
   events: AlertEvent[];
 }
@@ -20,17 +19,6 @@ const goldens: Record<string, Golden> = Object.fromEntries(
     ([path, golden]) => [path.slice(path.lastIndexOf("/") + 1, -".json".length), golden],
   ),
 );
-
-/** The Alerts the events build, as the processor writes them to DynamoDB (alerts._write). */
-function storedAlerts(events: AlertEvent[]): unknown[] {
-  const alerts = new Map<string, Record<string, unknown>>();
-  for (const { event, ...fields } of events) {
-    const alertKey = `${fields.openedAt}#${fields.sensorId}#${fields.rule}`;
-    const ttl = Math.floor(fields.openedAt / 1000) + 7 * 86400;
-    alerts.set(alertKey, event === "open" ? { ...fields, alertKey, ttl } : { ...alerts.get(alertKey), ...fields });
-  }
-  return [...alerts.values()];
-}
 
 describe("golden Alert events", () => {
   it("cover every scenario", () => {

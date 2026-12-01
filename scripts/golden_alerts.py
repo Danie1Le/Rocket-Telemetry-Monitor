@@ -8,7 +8,7 @@ themselves are the processor's own code. Writes <out>/<scenario>.json with each 
 processor sees it (ingest's view: valid readings, plus rejectedCounts) and every Alert event
 (open, peak, close) in order.
 
-Run from the repo root: uv run --project processor --with ./simulator scripts/golden_alerts.py OUT
+Run with `npm run golden` in demo/.
 """
 
 import json
@@ -89,7 +89,7 @@ def fly(cfg: dict, faults: list[dict]) -> dict:
             batch, rejected = ingest(cfg, apply_faults(cfg, faults, flight, made))
             alerts.record(message(batch, rejected))
             batches.append({"batch": batch, "rejectedCounts": rejected})
-    return {"flightId": flight.flight_id, "batches": batches, "events": events}
+    return {"batches": batches, "events": events}
 
 
 def main() -> None:
