@@ -59,3 +59,13 @@ _Avoid_: Detector, check, policy
 **Alert**:
 The record of one detected anomaly. It opens when a rule first fires and closes when the readings return to normal. Each alert is either a warning or critical.
 _Avoid_: Alarm, notification, warning
+
+### Showing the system
+
+**Demo**:
+The browser-only version of Telemetry Monitor. The simulator and the rules run in the visitor's browser, with no queue, tables or cluster behind them.
+_Avoid_: Live system, sandbox, prototype
+
+**Recorded run**:
+Measurements saved from one real run of the system and replayed in the demo exactly as saved, never re-simulated.
+_Avoid_: Simulation, sample data, live data
