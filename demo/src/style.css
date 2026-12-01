@@ -137,10 +137,6 @@ main {
   content: attr(data-full);
 }
 
-.phasebar .unlabelled {
-  color: transparent;
-}
-
 .phasebar .skipped {
   background: repeating-linear-gradient(135deg, transparent 0 6px, #111a24 6px 12px);
 }
@@ -148,6 +144,11 @@ main {
 .phasebar .current {
   color: var(--text);
   background: #10202b;
+}
+
+/* After .current, so a label that does not fit stays hidden even for the current Phase. */
+.phasebar .unlabelled {
+  color: transparent;
 }
 
 .phasebar .now {
