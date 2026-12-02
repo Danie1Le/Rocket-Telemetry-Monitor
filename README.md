@@ -11,6 +11,8 @@ https://github.com/user-attachments/assets/5f6dad95-3433-41ab-9fbf-59a20f1614b6
 
 The video shows the EKS run of 2026-11-30. Every number in it comes from the [EKS rows in RESULTS.md](RESULTS.md#eks-note). [Download the video](docs/img/demo.mp4).
 
+**[Watch the full film](https://danie1le.github.io/Rocket-Telemetry-Monitor/media/telemetry-monitor-film.mp4)** (60 s, narrated): the same EKS run as a briefing, with the 10-minute load run and the chaos run kept separate. [Subtitles](https://danie1le.github.io/Rocket-Telemetry-Monitor/media/telemetry-monitor-film.en.srt), [credits](https://danie1le.github.io/Rocket-Telemetry-Monitor/media/telemetry-monitor-film-CREDITS.txt).
+
 The simulator posts sensor Readings over HTTP. An ingest service (Java) validates them and queues them on SQS. A processor (Python) stores them in DynamoDB, runs anomaly Rules and records Alerts, which `GET /alerts` serves. Everything runs on Kubernetes (kind), with the queue, tables and topics emulated locally. The same manifests can also target real AWS.
 
 The project is a worked example of:

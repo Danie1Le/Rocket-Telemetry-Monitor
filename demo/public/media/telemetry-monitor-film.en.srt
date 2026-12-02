@@ -1,0 +1,39 @@
+1
+00:00:00,800 --> 00:00:04,662
+A chamber temperature reading jumps past its limit.
+
+2
+00:00:05,000 --> 00:00:09,805
+Telemetry Monitor is built to catch that, and keep up while it does.
+
+3
+00:00:09,900 --> 00:00:14,424
+We ran it on Amazon EKS, and put it to three tests.
+
+4
+00:00:15,000 --> 00:00:19,689
+First, load: 2,000 readings a second, for 10 minutes.
+
+5
+00:00:20,200 --> 00:00:26,173
+95th percentile: 11.27 milliseconds. Nothing failed.
+
+6
+00:00:28,200 --> 00:00:34,258
+Then, a separate run: chaos. 21 processor pods, deleted by force.
+
+7
+00:00:34,700 --> 00:00:42,489
+15,005 items expected. 15,005 stored. 20 of 20 alerts.
+
+8
+00:00:44,400 --> 00:00:49,340
+Last, detection. Spike: under half a second. Dropout: 2.3.
+
+9
+00:00:49,340 --> 00:00:53,143
+Stuck: about 6. Drift: just under 14.
+
+10
+00:00:53,400 --> 00:00:58,691
+Every number links to its raw output. The demo runs in your browser.
