@@ -8,14 +8,19 @@ Images
 - The queue-depth line is drawn from results/2026-11-30/sustained-075504.json in the same repository.
 
 Voice
-- Narration: Kokoro-82M (kokoro-onnx, model kokoro-v1.0.onnx, voice am_michael), Apache License 2.0,
-  https://github.com/thewh1teagle/kokoro-onnx and https://huggingface.co/hexgrad/Kokoro-82M. Synthesized offline.
+- Narration: Kokoro-82M model (kokoro-v1.0.onnx, voice am_michael), Apache License 2.0,
+  https://huggingface.co/hexgrad/Kokoro-82M (licence: https://www.apache.org/licenses/LICENSE-2.0).
+  Run with kokoro-onnx 0.6.1, MIT License, Copyright (c) 2025 github.com/thewh1teagle,
+  https://github.com/thewh1teagle/kokoro-onnx. Synthesized offline.
 - Speech check: faster-whisper (MIT), model base.en (OpenAI Whisper, MIT).
 
-Fonts (SIL Open Font License 1.1, texts in kit/fonts/OFL-*.txt), from Google Fonts / github.com/google/fonts
-- LXGW Marker Gothic (marker lettering), by LXGW, subset to the characters used.
-- Archivo (tags, stamps, cards, subtitles), by Omnibus-Type.
-- IBM Plex Mono (file names, URL), by IBM.
+Fonts, rendered into the picture, SIL Open Font License 1.1 (https://openfontlicense.org/open-font-license-official-text/)
+- LXGW Marker Gothic (marker lettering), subset to the characters used.
+  Copyright 2024 The LXGW Marker Gothic Project Authors (https://github.com/lxgw/LxgwMarkerGothic)
+- Archivo (tags, stamps, cards, subtitles).
+  Copyright 2020 The Archivo Project Authors (https://github.com/Omnibus-Type/Archivo)
+- IBM Plex Mono (file names, URL).
+  Copyright (c) 2017 IBM Corp. with Reserved Font Name "Plex"
 
 Music and sound
 - Score: original, synthesized in numpy for this film (audio/mix.py): bass, kick, snare, hats, wood blocks,
@@ -24,6 +29,5 @@ Music and sound
 
 Tools
 - Rendered with the Lemo-Opuscar library's render tools and its "Engineering Briefing Board" style kit
-  (board.js, copied and adapted into kit/), headless Chromium, ffmpeg.
-
-
+  (board.js, copied and adapted), headless Chromium, ffmpeg. The library's code is MIT-licensed;
+  per its licence, films made with it belong to their maker (https://github.com/lemomo-ai/lemo-opuscar).
