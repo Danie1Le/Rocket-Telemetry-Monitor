@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { alertLines, announcements, applyEvents, type Alert } from "../src/alerts";
+import { alertLines, announcements, applyEvents, latestLine, type Alert } from "../src/alerts";
 import { sensors } from "../src/config";
 import { advance, FAULT_BUTTONS, inject, startLive } from "../src/live";
 import type { AlertEvent } from "../src/rules";
@@ -115,6 +115,15 @@ describe("alertLines", () => {
     const lines = alertLines(raised, FLIGHT_START * 1000, unit);
     expect(lines[0]).toMatch(why);
     expect(lines[1]).toMatch(record);
+  });
+});
+
+describe("latestLine", () => {
+  it("names the last Alert to open and its state, or says there is none", () => {
+    const latest = { ...alert, sensorId: "engine-1.vibration", rule: "drift" } as const;
+    expect(latestLine([])).toBe("No Alerts yet.");
+    expect(latestLine([alert, latest])).toBe("Latest Alert: drift on vibration, open");
+    expect(latestLine([alert, { ...latest, closedAt: START + 50_000 }])).toBe("Latest Alert: drift on vibration, closed");
   });
 });
 

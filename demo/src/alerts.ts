@@ -40,6 +40,13 @@ export function alertLines(a: Alert, flightStartMs: number, unit: string): [why:
   return [a.detail, `${peak}opened ${tPlus(a.openedAt - flightStartMs)}${closed}, in your browser`];
 }
 
+/** The phone's one line under the Fault buttons: the last Alert to open, naming its sensor as those buttons do, and its state. */
+export function latestLine(alerts: Alert[]): string {
+  const a = alerts.at(-1);
+  if (!a) return "No Alerts yet.";
+  return `Latest Alert: ${a.rule} on ${a.sensorId.split(".")[1]}, ${a.closedAt === undefined ? "open" : "closed"}`;
+}
+
 /**
  * Screen-reader lines for what changed between two lists: one per Alert opened or closed, none
  * for a peak moving, so a live region does not re-read an Alert every time its peak rises.

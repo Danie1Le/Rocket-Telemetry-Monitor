@@ -93,6 +93,11 @@ main {
   overflow-wrap: anywhere;
 }
 
+.masthead nav {
+  display: flex;
+  gap: 16px;
+}
+
 .section-head,
 .clock {
   margin-bottom: 16px;
@@ -159,6 +164,15 @@ main {
   padding: 0;
   border: 0;
   background: var(--cyan);
+}
+
+#guide {
+  margin-top: 12px;
+}
+
+/* Phone only: the full list is beside the charts on a wide screen. */
+#latest {
+  display: none;
 }
 
 .live-grid {
@@ -474,6 +488,37 @@ button:disabled {
 
   .live-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* Phone: the controls come before the charts, with the latest Alert under the Fault buttons. */
+  .side {
+    display: contents;
+  }
+
+  .side > :first-child {
+    order: -1;
+  }
+
+  /* Two lines kept free, so a longer sentence never moves the Fault buttons under a finger. */
+  #guide {
+    min-height: 3em;
+    font-size: 13px;
+  }
+
+  #latest {
+    display: block;
+    margin-top: 8px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  #latest.warning {
+    color: var(--amber);
+  }
+
+  #latest.critical {
+    color: var(--red);
   }
 
   /* Phone: sparklines. */

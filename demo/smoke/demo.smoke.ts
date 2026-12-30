@@ -37,6 +37,12 @@ test("the built demo works", async ({ page, baseURL }) => {
     "chamber_temp spike at ascent +8 s, tank_pressure dropout at ascent +18 s",
   );
 
+  await expect(page.locator("#guide")).toHaveText(/^(The sensors are settling|Next: spike on chamber_temp at T\+48\.0 s)/);
+  await expect(page.getByRole("link", { name: "Film (60 s)" })).toHaveJSProperty(
+    "href",
+    `${baseURL}media/telemetry-monitor-film.mp4`,
+  );
+
   // The automatic spike Fault opens an Alert at ascent +8 s; at 4x that is a few seconds of wall time.
   await page.getByRole("button", { name: "4×" }).click();
   // Closed Alerts stay listed, so match the spike (not the later dropout) in any state.
@@ -46,6 +52,11 @@ test("the built demo works", async ({ page, baseURL }) => {
 
   await page.setViewportSize({ width: 375, height: 812 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  // On a phone the Fault buttons and the latest Alert come before the charts.
+  const top = async (selector: string) => (await page.locator(selector).boundingBox())!.y;
+  await expect(page.locator("#latest")).toHaveText(/^Latest Alert: /);
+  expect(await top("#faults")).toBeLessThan(await top("#latest"));
+  expect(await top("#latest")).toBeLessThan(await top("#charts"));
 
   expect(errors).toEqual([]);
   expect(foreign).toEqual([]);
