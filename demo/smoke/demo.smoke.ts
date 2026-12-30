@@ -1,7 +1,59 @@
 import { expect, test } from "@playwright/test";
 
+declare global {
+  interface Window {
+    framesRequested: number;
+  }
+}
+
 const BANNER =
   "Demo: this pipeline runs in your browser, not on AWS. Panels marked RECORDED replay the measured EKS run of 2026-11-30. See the video and RESULTS.md.";
+
+test("a Flight ends with its Alerts, stops redrawing, and flies again", async ({ page }) => {
+  await page.clock.install();
+  await page.goto("");
+  await page.getByRole("button", { name: "4×" }).click();
+  const spike = page.getByRole("button", { name: "Spike" });
+  await spike.focus();
+  await page.clock.runFor(40_000);
+
+  const panel = page.getByRole("region", { name: "Flight complete" });
+  await expect(panel.getByRole("listitem")).toHaveText([
+    /threshold · engine-1\.chamber_temp\s*opened T\+48\.0 s$/,
+    /rate_of_change · engine-1\.chamber_temp\s*opened T\+48\.0 s$/,
+    /dropout · engine-1\.tank_pressure\s*opened T\+58\.0 s$/,
+  ]);
+  await expect(page.locator("#status")).toHaveText("Flight complete. 3 Alerts raised.");
+  await expect(spike).toBeFocused();
+  await expect(spike).toBeDisabled();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#status")).toHaveText("Flight complete. 3 Alerts raised.");
+
+  await page.evaluate(() => {
+    const request = window.requestAnimationFrame;
+    window.framesRequested = 0;
+    window.requestAnimationFrame = (callback) => {
+      window.framesRequested++;
+      return request(callback);
+    };
+  });
+  const framesIn = async (ms: number) => {
+    const before = await page.evaluate(() => window.framesRequested);
+    await page.clock.runFor(ms);
+    return (await page.evaluate(() => window.framesRequested)) - before;
+  };
+  expect(await framesIn(1000)).toBe(0);
+
+  await panel.getByRole("button", { name: "Fly again" }).click();
+  await expect(panel).toBeHidden();
+  await expect(page.getByRole("button", { name: "Restart Flight" })).toBeFocused();
+  const flying = await framesIn(1000);
+  expect(flying).toBeGreaterThan(50);
+
+  // Restarting mid-Flight replaces the loop, never adds a second one.
+  await page.getByRole("button", { name: "Restart Flight" }).click();
+  expect(await framesIn(1000)).toBeLessThanOrEqual(flying + 1);
+});
 
 test("the built demo works", async ({ page, baseURL }) => {
   const errors: string[] = [];

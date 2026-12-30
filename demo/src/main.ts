@@ -1,6 +1,6 @@
 // The page: draws the live Flight (src/live.ts) and wires its controls. All behaviour lives in the
 // tested modules; this file only reads their state and writes the DOM.
-import { alertLines, announcements, latestLine, type Alert } from "./alerts";
+import { alertLines, announcements, latestLine, raised, type Alert } from "./alerts";
 import { H, stripPath, W, yRange } from "./chart";
 import { scenarios, sensors } from "./config";
 import { flightSeconds, phaseAt, phaseStart } from "./flight";
@@ -93,6 +93,7 @@ const faultButtons = FAULT_BUTTONS.map((name) => {
   button.type = "button";
   button.innerHTML = `${name[0].toUpperCase()}${name.slice(1)} <small>${sensor}</small>`;
   button.addEventListener("click", () => {
+    if (ended) return;
     const { startSecond } = inject(live, name);
     status.textContent = `Injected ${name} on ${sensor} from ${tPlus(startSecond * 1000)}.`;
   });
@@ -110,7 +111,7 @@ let shownAlerts: Alert[] = [];
 let drawnSecond = -1;
 let ended = false;
 
-$("#restart").addEventListener("click", () => {
+function newFlight(): void {
   restart(live, startNow());
   items.clear();
   alertList.replaceChildren();
@@ -118,6 +119,15 @@ $("#restart").addEventListener("click", () => {
   announce.textContent = "";
   drawnSecond = -1;
   status.textContent = "New Flight, from the start of ascent.";
+  run();
+}
+
+const restartButton = $("#restart");
+restartButton.addEventListener("click", newFlight);
+$("#fly-again").addEventListener("click", () => {
+  newFlight();
+  // The panel closes with the button in it; keep the keyboard on the one that does the same.
+  restartButton.focus();
 });
 
 function draw(): void {
@@ -137,8 +147,10 @@ function draw(): void {
   const isOver = live.time >= END_MS;
   if (isOver !== ended) {
     ended = isOver;
-    for (const b of faultButtons) b.disabled = ended;
-    if (ended) status.textContent = "Flight complete. Restart for a new one.";
+    // aria-disabled, not disabled, which would drop the keyboard's focus as the Flight ends.
+    for (const b of faultButtons) b.setAttribute("aria-disabled", String(ended));
+    if (ended) drawEnd();
+    $("#flight-end").hidden = !ended;
   }
 
   // Reduced motion: the charts step once per flight second instead of scrolling smoothly.
@@ -180,6 +192,16 @@ function drawCharts(now: number): void {
   }
 }
 
+/** Fills the end panel. Only the status line is announced, and focus stays where it is. */
+function drawEnd(): void {
+  const count = `${live.alerts.length} ${live.alerts.length === 1 ? "Alert" : "Alerts"} raised`;
+  status.textContent = `Flight complete. ${count}.`;
+  $("#raised-count").textContent = `${count} in your browser.`;
+  $("#raised").innerHTML = raised(live.alerts, live.flight.start * 1000)
+    .map(({ alert, times }) => `<li class="${alert.severity}">${whatHtml(alert)}<p class="muted">opened ${times}</p></li>`)
+    .join("");
+}
+
 /** Adds new Alerts at the top and rewrites only the items whose Alert changed, so the list is not re-read; opens and closes are announced through #announce. */
 function drawAlerts(): void {
   if (live.alerts === shownAlerts) return;
@@ -209,10 +231,13 @@ function drawAlerts(): void {
   }
 }
 
+const whatHtml = (a: Alert) =>
+  `<p class="what"><span class="sev">${a.severity.toUpperCase()}</span> ${a.rule} · <span class="nowrap">${a.sensorId}</span></p>`;
+
 function alertHtml(a: Alert): string {
   return (
     `<span class="state">${a.closedAt === undefined ? "OPEN" : "CLOSED"}</span>` +
-    `<p class="what"><span class="sev">${a.severity.toUpperCase()}</span> ${a.rule} · <span class="nowrap">${a.sensorId}</span></p>` +
+    whatHtml(a) +
     `<p class="why"></p>` +
     `<p class="muted"></p>`
   );
@@ -220,12 +245,21 @@ function alertHtml(a: Alert): string {
 
 drawRecorded($("#recorded"));
 
-let last = performance.now();
+let last = 0;
+let nextFrame = 0;
 function frame(t: number): void {
   // Capped, so a hidden tab pauses the Flight instead of jumping it ahead when it comes back.
   advance(live, Math.min(t - last, 250));
   last = t;
   draw();
-  requestAnimationFrame(frame);
+  // Nothing moves once the Flight is over: no more frames until the next one.
+  if (!ended) nextFrame = requestAnimationFrame(frame);
 }
-frame(last);
+
+/** Starts the loop from now, replacing the one a Flight in progress already has. */
+function run(): void {
+  cancelAnimationFrame(nextFrame);
+  last = performance.now();
+  frame(last);
+}
+run();

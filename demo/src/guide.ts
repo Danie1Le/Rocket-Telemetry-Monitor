@@ -25,7 +25,7 @@ const buttonOf = (fault: Fault) => FAULT_BUTTONS.find((b) => scenarios[b][0].kin
  */
 export function guidance(live: Live): string {
   const now = live.time / 1000;
-  if (now >= END) return "Restart the Flight to try another Fault, or two at once.";
+  if (now >= END) return "Fly again to try another Fault, or two at once.";
   if (now >= CUTOFF) return `Engine cutoff: the Flight ends at ${tPlus(END * 1000)}.`;
   if (now < ASCENT + threshold.graceSeconds) {
     return `The sensors are settling into ascent: most Rules wait ${threshold.graceSeconds} s before they fire.`;

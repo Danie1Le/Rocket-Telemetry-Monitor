@@ -19,7 +19,7 @@ const TRY_STUCK = "Try stuck on fuel_flow. The flatline Rule fires once it holds
 const TRY_DRIFT = "Try drift on vibration. The drift Rule fires once its 10 s mean stays off nominal for 5 s.";
 const ANY = "Inject any Fault again, or wait for engine cutoff at T+160.0 s.";
 const CUTOFF = "Engine cutoff: the Flight ends at T+180.0 s.";
-const OVER = "Restart the Flight to try another Fault, or two at once.";
+const OVER = "Fly again to try another Fault, or two at once.";
 
 describe("guidance", () => {
   // The numbers are sensors.yaml's, and the automatic Faults' times.

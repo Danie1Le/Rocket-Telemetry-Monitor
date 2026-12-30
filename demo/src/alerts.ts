@@ -48,6 +48,22 @@ export function latestLine(alerts: Alert[]): string {
 }
 
 /**
+ * The Flight's Alerts for the end panel, in opening order. Those of one Rule on one sensor share a
+ * row (its first Alert) that gives each opening time, so the panel stays short however many there are.
+ */
+export function raised(alerts: Alert[], flightStartMs: number): { alert: Alert; times: string }[] {
+  const rows = new Map<string, { alert: Alert; times: string }>();
+  for (const alert of alerts) {
+    const key = `${alert.sensorId}#${alert.rule}`;
+    const time = tPlus(alert.openedAt - flightStartMs);
+    const row = rows.get(key);
+    if (row) row.times += `, ${time}`;
+    else rows.set(key, { alert, times: time });
+  }
+  return [...rows.values()];
+}
+
+/**
  * Screen-reader lines for what changed between two lists: one per Alert opened or closed, none
  * for a peak moving, so a live region does not re-read an Alert every time its peak rises.
  */
