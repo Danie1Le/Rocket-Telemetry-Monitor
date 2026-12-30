@@ -188,7 +188,8 @@ function drawAlerts(): void {
   shownAlerts = live.alerts;
   $("#no-alerts").hidden = live.alerts.length > 0;
   latest.textContent = latestLine(live.alerts);
-  latest.className = `small ${live.alerts.at(-1)?.severity ?? ""}`;
+  const last = live.alerts.at(-1);
+  latest.className = `small ${last && last.closedAt === undefined ? last.severity : "muted"}`;
   for (const alert of live.alerts) {
     let item = items.get(alert.alertKey);
     if (!item) {
