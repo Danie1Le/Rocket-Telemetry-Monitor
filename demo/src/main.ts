@@ -1,10 +1,11 @@
 // The page: draws the live Flight (src/live.ts) and wires its controls. All behaviour lives in the
 // tested modules; this file only reads their state and writes the DOM.
-import { alertLines, announcements, type Alert } from "./alerts";
+import { alertLines, announcements, latestLine, type Alert } from "./alerts";
 import { H, stripPath, W, yRange } from "./chart";
 import { scenarios, sensors } from "./config";
 import { flightSeconds, phaseAt, phaseStart } from "./flight";
 import { fourDigits, tPlus } from "./format";
+import { guidance } from "./guide";
 import { advance, ASCENT, AUTOMATIC_FAULTS, FAULT_BUTTONS, inject, restart, startLive, type Live } from "./live";
 import { drawRecorded } from "./panels";
 
@@ -101,6 +102,8 @@ const faultButtons = FAULT_BUTTONS.map((name) => {
 
 const alertList = $("#alerts");
 const announce = $("#announce");
+const guide = $("#guide");
+const latest = $("#latest");
 /** Each shown Alert's list item and the markup it was last given. */
 const items = new Map<string, { li: HTMLLIElement; html: string }>();
 let shownAlerts: Alert[] = [];
@@ -127,6 +130,9 @@ function draw(): void {
   marker.style.left = `${(live.time / END_MS) * 100}%`;
   phasebar.setAttribute("aria-valuenow", String(Math.floor(live.time / 1000)));
   phasebar.setAttribute("aria-valuetext", `${tPlus(live.time)}, ${$("#phase").textContent}`);
+
+  const line = guidance(live);
+  if (guide.textContent !== line) guide.textContent = line;
 
   const isOver = live.time >= END_MS;
   if (isOver !== ended) {
@@ -181,6 +187,8 @@ function drawAlerts(): void {
   if (lines.length > 0) announce.textContent = lines.join(". ");
   shownAlerts = live.alerts;
   $("#no-alerts").hidden = live.alerts.length > 0;
+  latest.textContent = latestLine(live.alerts);
+  latest.className = `small ${live.alerts.at(-1)?.severity ?? ""}`;
   for (const alert of live.alerts) {
     let item = items.get(alert.alertKey);
     if (!item) {
