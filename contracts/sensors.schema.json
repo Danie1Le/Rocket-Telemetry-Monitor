@@ -44,8 +44,8 @@
       "required": ["threshold", "rate_of_change", "drift", "dropout", "flatline"],
       "additionalProperties": false,
       "properties": {
-        "threshold": { "$ref": "#/$defs/graceOnly" },
-        "rate_of_change": { "$ref": "#/$defs/graceOnly" },
+        "threshold": { "$ref": "#/$defs/limitRule" },
+        "rate_of_change": { "$ref": "#/$defs/limitRule" },
         "drift": {
           "type": "object",
           "required": ["graceSeconds", "windowSeconds", "sustainSeconds"],
@@ -110,11 +110,17 @@
         "rampSeconds": { "$ref": "#/$defs/seconds" }
       }
     },
-    "graceOnly": {
+    "limitRule": {
       "type": "object",
-      "required": ["graceSeconds"],
+      "required": ["graceSeconds", "normalSeconds"],
       "additionalProperties": false,
-      "properties": { "graceSeconds": { "$ref": "#/$defs/seconds" } }
+      "properties": {
+        "graceSeconds": { "$ref": "#/$defs/seconds" },
+        "normalSeconds": {
+          "description": "How long every reading must be normal before an open alert closes.",
+          "$ref": "#/$defs/positiveSeconds"
+        }
+      }
     },
     "limits": {
       "type": "object",

@@ -9,8 +9,16 @@ A rule is `(config, state, readings, ctx) -> (new_state, events)`:
 
 Readings with a ts at or before the last one seen (`lastTs`) are skipped, so a redelivered
 or late second cannot re-open or close an alert. Dropout does the same per batch second.
+
+A threshold or rate_of_change alert closes once its readings have been normal for
+`normalSeconds`; drift and flatline, which already look back over seconds, close on the
+first normal reading. closedAt is when the sensor returned to normal, not when the wait
+ended. The wait is measured in reading time, and only an abnormal reading restarts it: a
+missing second does not, and counts towards it. A phase change ends it at once. An alert
+still waiting when its flight ends stays open.
 """
 
+import math
 from dataclasses import dataclass
 
 
@@ -27,15 +35,16 @@ class Context:
 
 
 def threshold(config: dict, state: dict, readings: list[dict], ctx: Context):
-    """Fires while a value is outside the phase's [min, max]."""
+    """Fires while a value is outside the phase's [min, max]. Closes once the value has
+    been back inside for normalSeconds."""
     return _evaluate("threshold", config, state, readings, ctx, _outside_limits)
 
 
 def rate_of_change(config: dict, state: dict, readings: list[dict], ctx: Context):
     """Fires when |delta value| / delta t between consecutive readings exceeds maxRatePerSec.
 
-    Closes once the rate is normal and the value is back inside [min, max], so a spike's
-    jump up and jump back down are one anomaly, not two.
+    Closes once the rate has been normal and the value back inside [min, max] for
+    normalSeconds, so a spike's jump up and jump back down are one anomaly, not two.
     """
     return _evaluate("rate_of_change", config, state, readings, ctx, _too_fast)
 
@@ -170,16 +179,43 @@ def _opened(key, spec, ctx, opened_at, peak, detail):
 
 def _evaluate(rule, config, state, readings, ctx, offence):
     """One alert per anomaly: open when `offence` first returns (detail, openedAt), track
-    the peak, close on the first reading for which it returns None."""
+    the peak, close once it has returned None for the rule's normalSeconds, if it has any."""
     sensor_type, spec, rules, key = _setup(rule, config, ctx)
     lim = {**spec["phases"][ctx.phase], **rules, "unit": spec["unit"]}
     in_grace = ctx.seconds_in_phase < rules["graceSeconds"]
+    phase_start = (ctx.second - ctx.seconds_in_phase) * 1000
+    # A reading stands for the interval up to the next one: 10 readings at 10 Hz last 1 s.
+    wait = rules.get("normalSeconds", 0) * 1000 - math.ceil(1000 / config["rateHz"])
     state, events = dict(state), []
     reported_peak = state.get("peakValue")
+
+    def close(closed_at):
+        state.pop("normalRun", None)
+        del state["nominal"]
+        events.append(
+            {
+                "event": "close",
+                **key,
+                "openedAt": state.pop("openedAt"),
+                "closedAt": closed_at,
+                "peakValue": state.pop("peakValue"),
+            }
+        )
+
     for reading in sorted(readings, key=lambda r: r["ts"]):
         ts, value = reading["ts"], reading["value"]
         if "lastTs" in state and ts <= state["lastTs"]:
             continue
+        # An open alert's normal readings so far, as [first ts, last ts]. A run that does not
+        # end at the last reading is over: an abnormal one followed, or a processor from
+        # before normalSeconds, which leaves this field alone, took a batch in a rollout.
+        normal_from, normal_to = state.get("normalRun", (None, None))
+        if normal_to != state.get("lastTs"):
+            normal_from = None
+        if normal_from is not None and normal_from < phase_start:
+            # The new phase has other limits, and its ramp starts outside them.
+            close(normal_from)
+            normal_from = None
         found = offence(reading, lim, state)
         if in_grace:
             # A sustained run starts after grace, so openedAt never falls inside it.
@@ -187,16 +223,11 @@ def _evaluate(rule, config, state, readings, ctx, offence):
         state |= {"lastTs": ts, "lastValue": value, "lastInGrace": in_grace}
         if "openedAt" in state:
             if found is None:
-                events.append(
-                    {
-                        "event": "close",
-                        **key,
-                        "openedAt": state.pop("openedAt"),
-                        "closedAt": ts,
-                        "peakValue": state.pop("peakValue"),
-                    }
-                )
-                del state["nominal"]
+                normal_from = ts if normal_from is None else normal_from
+                if ts - normal_from >= wait:
+                    close(normal_from)
+                else:
+                    state["normalRun"] = [normal_from, ts]
             # Against the opening phase's nominal: the alert may outlive its phase.
             elif abs(value - state["nominal"]) > abs(
                 state["peakValue"] - state["nominal"]
