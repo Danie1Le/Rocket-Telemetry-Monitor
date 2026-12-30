@@ -131,7 +131,125 @@ describe("threshold and rate_of_change", () => {
   });
 });
 
+/** One call per [n, Phase, seconds in Phase, values] at 10 Hz from second SECOND + n. */
+const runSeconds = (rule: Rule, seconds: [number, PhaseName, number, number[]][]) =>
+  feed(
+    rule,
+    seconds.map(([n, phase, into, values]) => [
+      values.map((value, j) => ({ ts: MS + n * 1000 + j * 100, value })),
+      ctxAt(phase, into, SECOND + n),
+    ]),
+  );
+const times = (count: number, value: number): number[] => Array(count).fill(value);
+
+// The second number: rate_of_change is normal one reading later, as the fall back is itself too fast.
+describe.each([
+  ["threshold", threshold, 0],
+  ["rate_of_change", rateOfChange, 1],
+] as const)("%s closes after normalSeconds", (_, rule, later) => {
+  it("is one Alert when a value hovers at its limit", () => {
+    // Crosses max 3600 K, too fast each time, and is never normal for a whole second.
+    const hover = [3700, 3550, 3550, 3550, 3700, 3550, 3550, 3550, 3550, 3550];
+    const events = runRule(rule, [...times(10, 3300), ...hover, ...hover, ...hover, ...times(20, 3550)]);
+
+    expect(summary(events)).toEqual([
+      ["open", MS + 1000, undefined],
+      ["close", MS + 1000, MS + 3500 + later * 100],
+    ]);
+    expect(events[1].peakValue).toBe(3700);
+  });
+
+  it.each([
+    [9, ["open"]],
+    [10, ["open", "close", "open"]],
+  ])("counts %d normal readings in a row", (count, expected) => {
+    const events = runRule(rule, [...times(10, 3300), ...times(10, 4000), ...times(count + later, 3300), 4000]);
+    expect(events.map((e) => e.event)).toEqual(expected);
+  });
+
+  it.each([1, 2])("runs across Batches, each delivered %d times", (deliveries) => {
+    const values = [...times(10, 3300), ...times(5, 4000), ...times(15, 3300)];
+    expect(summary(runRule(rule, values, undefined, undefined, undefined, deliveries))).toEqual([
+      ["open", MS + 1000, undefined],
+      ["close", MS + 1000, MS + 1500 + later * 100],
+    ]);
+  });
+
+  it("ends the wait at a Phase change, keeping the new Phase's ramp out of the peak", () => {
+    const ramp = Array.from({ length: 30 }, (_, i) => 3300 - 90 * i);
+    const events = runSeconds(rule, [
+      [0, "ascent", 118, times(10, 3300)],
+      [1, "ascent", 119, [...times(5, 4000), ...times(5, 3300)]],
+      ...[0, 1, 2].map((n): [number, PhaseName, number, number[]] => [2 + n, "engine_cutoff", n, ramp.slice(n * 10, n * 10 + 10)]),
+    ]);
+
+    expect(summary(events)).toEqual([
+      ["open", MS + 1000, undefined],
+      ["close", MS + 1000, MS + 1500 + later * 100],
+    ]);
+    expect(events[1].peakValue).toBe(4000);
+  });
+});
+
 describe("threshold", () => {
+  it("measures the wait in reading time, not in readings", () => {
+    const closeOf = (normalTs: number[]) => {
+      const [state] = threshold(sensors, {}, [{ ts: MS, value: 4000 }], CTX);
+      return summary(threshold(sensors, state, normalTs.map((ts) => ({ ts: MS + ts, value: 3300 })), CTX)[1]);
+    };
+    expect(closeOf([100, 1100])).toEqual([["close", MS, MS + 100]]);
+    expect(closeOf(Array.from({ length: 10 }, (_, i) => 100 + i * 50))).toEqual([]);
+  });
+
+  it.each([1, 3, 7, 10])("waits one second of readings at %d Hz", (rateHz) => {
+    const config = { ...sensors, rateHz };
+    const readings = Array.from({ length: rateHz }, (_, j) => ({ ts: MS + 1000 + Math.floor((j * 1000) / rateHz), value: 3300 }));
+    const [open] = threshold(config, {}, [{ ts: MS, value: 4000 }], CTX);
+
+    const [waiting, early] = threshold(config, open, readings.slice(0, -1), CTX);
+    expect(early).toEqual([]);
+    expect(summary(threshold(config, waiting, readings.slice(-1), CTX)[1])).toEqual([["close", MS, MS + 1000]]);
+  });
+
+  it.each([
+    [3300, [["open", MS, undefined], ["close", MS, MS + 500]]],
+    [4000, [["open", MS, undefined]]],
+  ])("neither ends nor restarts the wait on missing seconds before %d", (value, expected) => {
+    const events = runSeconds(threshold, [
+      [0, "ascent", 10, [...times(5, 4000), ...times(5, 3300)]],
+      [3, "ascent", 13, [value]],
+    ]);
+    expect(summary(events)).toEqual(expected);
+  });
+
+  it("waits in the new Phase when still abnormal at the Phase change", () => {
+    const events = runSeconds(threshold, [
+      [0, "pre_launch", 29, times(10, 320)],
+      [1, "ignition", 0, [...times(5, 320), ...times(5, 2800)]],
+      [2, "ignition", 1, times(5, 2800)],
+    ]);
+    expect(summary(events)).toEqual([
+      ["open", MS, undefined],
+      ["close", MS, MS + 1500],
+    ]);
+  });
+
+  it("stays open when the Flight ends during the wait", () => {
+    expect(summary(runSeconds(threshold, [[0, "engine_cutoff", 19, [1000, ...times(9, 600)]]]))).toEqual([
+      ["open", MS, undefined],
+    ]);
+  });
+
+  it("waits for an Alert opened without a run, and restarts a run that ends before the last reading", () => {
+    // The states a processor from before normalSeconds leaves behind in a rollout.
+    const open: RuleState = { lastTs: MS + 900, lastValue: 4000, lastInGrace: false, openedAt: MS, peakValue: 4000, nominal: 3300 };
+    for (const old of [open, { ...open, normalRun: [MS - 1000, MS - 600] as [number, number] }]) {
+      const [waiting, early] = threshold(sensors, old, steady(1, 3300).slice(0, 9), CTX);
+      expect(early).toEqual([]);
+      expect(summary(threshold(sensors, waiting, steady(1, 3300).slice(9), CTX)[1])).toEqual([["close", MS, MS + 1000]]);
+    }
+  });
+
   it("below min matches the Alert contract", () => {
     const low = [3050, 2900, 3000, ...Array(7).fill(3050)];
     const [opened, , closed] = runRule(threshold, [...Array(10).fill(3300), ...low, ...Array(10).fill(3300)]);
@@ -167,13 +285,14 @@ describe("threshold", () => {
 
   it("reports the peak once per call while open, and not with a close", () => {
     const rising = [3700, 3800, 3900, ...Array(7).fill(3700)];
-    const peakThenClose = [4000, ...Array(9).fill(3300)];
+    const peakThenClose = [4000, ...Array(19).fill(3300)];
 
     const events = runRule(threshold, [...Array(10).fill(3300), ...rising, ...peakThenClose]);
 
     expect(events.map((e) => [e.event, e.peakValue])).toEqual([
       ["open", 3700],
       ["peak", 3900],
+      ["peak", 4000],
       ["close", 4000],
     ]);
     expect(events[1]).toEqual({
@@ -230,7 +349,7 @@ describe("rate_of_change", () => {
     [3500, "rose"],
     [3100, "fell"],
   ])("compares across seconds, and a step to %d inside the limits closes", (step, moved) => {
-    const [opened, closed] = runRule(rateOfChange, [...Array(10).fill(3300), ...Array(10).fill(step)]);
+    const [opened, closed] = runRule(rateOfChange, [...Array(10).fill(3300), ...Array(20).fill(step)]);
 
     expect(opened.openedAt).toBe(MS + 1000); // first reading of the second second
     expect(opened.event === "open" && opened.detail).toBe(`chamber_temp ${moved} 2000 K/s, above max 900 K/s for ascent`);
@@ -271,6 +390,13 @@ describe("rate_of_change", () => {
 
     expect(opened.event).toBe("open");
     expect(events.map((e) => [e.event, e.peakValue])).toEqual([["peak", 3700]]);
+  });
+
+  it("does not move the peak on normal readings", () => {
+    // 3150 K is inside ascent's limits but further from nominal 3300 K than the peak.
+    const fall = Array.from({ length: 9 }, (_, i) => 3390 - 30 * i);
+    const closed = runRule(rateOfChange, [...times(10, 3300), 3400, ...fall, ...times(10, 3150)]).at(-1)!;
+    expect([closed.event, closed.peakValue]).toEqual(["close", 3400]);
   });
 
   it("ignores readings with the same ts", () => {

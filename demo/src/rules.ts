@@ -30,6 +30,8 @@ export interface RuleState {
   /** The opening Phase's nominal: the peak is the value furthest from it. */
   nominal?: number;
   runStart?: number;
+  /** An open Alert's normal readings so far: [first ts, last ts]. Over if it ends before lastTs. */
+  normalRun?: [number, number];
   /** drift's per-second [second, sum, count] buckets. */
   window?: [number, number, number][];
   /** dropout's last Batch second, and the first second of the current missing run. */
@@ -69,6 +71,12 @@ export type Point = Pick<Reading, "ts" | "value">;
  * A Rule: (config, state, one sensor's Readings from one Batch, ctx) -> [new state, events]. The
  * state passed in is never changed. A reading at or before the last one seen (lastTs) is skipped,
  * so a redelivered or late second can't reopen or close an Alert; dropout does the same per second.
+ *
+ * A threshold or rate_of_change Alert closes once its readings have been normal for normalSeconds;
+ * drift and flatline, which already look back over seconds, close on the first normal reading.
+ * closedAt is when the sensor returned to normal, not when the wait ended. The wait is measured in
+ * reading time, and only an abnormal reading restarts it: a missing second does not, and counts
+ * towards it. A Phase change ends it at once. An Alert still waiting when its Flight ends stays open.
  */
 export type Rule = (config: SensorsConfig, state: RuleState, readings: Point[], ctx: Context) => [RuleState, AlertEvent[]];
 
@@ -76,6 +84,7 @@ export type Rule = (config: SensorsConfig, state: RuleState, readings: Point[], 
 type Lim = Limits & {
   unit: string;
   graceSeconds: number;
+  normalSeconds?: number;
   windowSeconds?: number;
   sustainSeconds?: number;
   unchangedSeconds?: number;
@@ -83,14 +92,17 @@ type Lim = Limits & {
 /** An offence's [detail, openedAt], or null when the reading is normal. */
 type Found = [string, number] | null;
 
-/** Fires while a value is outside the Phase's [min, max]. */
+/**
+ * Fires while a value is outside the Phase's [min, max]. Closes once the value has been back inside
+ * for normalSeconds.
+ */
 export const threshold: Rule = (config, state, readings, ctx) =>
   evaluate("threshold", config, state, readings, ctx, outsideLimits);
 
 /**
  * Fires when |delta value| / delta t between consecutive readings exceeds maxRatePerSec. Closes once
- * the rate is normal and the value is back inside [min, max], so a spike's jump up and jump back
- * down are one anomaly, not two.
+ * the rate has been normal and the value back inside [min, max] for normalSeconds, so a spike's jump
+ * up and jump back down are one anomaly, not two.
  */
 export const rateOfChange: Rule = (config, state, readings, ctx) =>
   evaluate("rate_of_change", config, state, readings, ctx, tooFast);
@@ -219,7 +231,7 @@ function opened(
 
 /**
  * One Alert per anomaly: open when `offence` first returns [detail, openedAt], track the peak, and
- * close on the first reading for which it returns null.
+ * close once it has returned null for the Rule's normalSeconds, if it has any.
  */
 function evaluate(
   rule: Exclude<RuleName, "dropout">,
@@ -233,22 +245,38 @@ function evaluate(
   const rules = config.rules[rule];
   const lim: Lim = { ...spec.phases[ctx.phase], ...rules, unit: spec.unit };
   const inGrace = ctx.secondsInPhase < rules.graceSeconds;
+  const phaseStart = (ctx.second - ctx.secondsInPhase) * 1000;
+  // A reading stands for the interval up to the next one: 10 readings at 10 Hz last 1 s.
+  const wait = (lim.normalSeconds ?? 0) * 1000 - Math.ceil(1000 / config.rateHz);
   const state = { ...given };
   const events: AlertEvent[] = [];
   let reportedPeak = state.peakValue;
+  const close = (closedAt: number) => {
+    const { openedAt, peakValue } = state as Required<RuleState>;
+    events.push({ event: "close", ...key, openedAt, closedAt, peakValue });
+    delete state.openedAt;
+    delete state.peakValue;
+    delete state.nominal;
+    delete state.normalRun;
+  };
   for (const { ts, value } of [...readings].sort((a, b) => a.ts - b.ts)) {
     if (state.lastTs !== undefined && ts <= state.lastTs) continue;
+    let normalFrom = state.normalRun?.[1] === state.lastTs ? state.normalRun?.[0] : undefined;
+    if (normalFrom !== undefined && normalFrom < phaseStart) {
+      // The new Phase has other limits, and its ramp starts outside them.
+      close(normalFrom);
+      normalFrom = undefined;
+    }
     const found = offence({ ts, value }, lim, state);
     // A sustained run starts after grace, so openedAt never falls inside it.
     if (inGrace) delete state.runStart;
     Object.assign(state, { lastTs: ts, lastValue: value, lastInGrace: inGrace });
     if (state.openedAt !== undefined) {
-      const { openedAt, peakValue, nominal } = state as Required<RuleState>;
+      const { peakValue, nominal } = state as Required<RuleState>;
       if (found === null) {
-        events.push({ event: "close", ...key, openedAt, closedAt: ts, peakValue });
-        delete state.openedAt;
-        delete state.peakValue;
-        delete state.nominal;
+        normalFrom ??= ts;
+        if (ts - normalFrom >= wait) close(normalFrom);
+        else state.normalRun = [normalFrom, ts];
       } else if (Math.abs(value - nominal) > Math.abs(peakValue - nominal)) {
         // Against the opening Phase's nominal: the Alert may outlive its Phase.
         state.peakValue = value;
