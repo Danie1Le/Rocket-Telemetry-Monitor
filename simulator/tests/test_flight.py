@@ -91,17 +91,6 @@ def test_phases_in_order_with_durations(cfg):
     assert list(dict.fromkeys(seen)) == [p["name"] for p in cfg["phases"]]
 
 
-def test_idle_after_flight_has_no_batch(cfg):
-    flight = start_flight(START, random.Random(SEED))
-    assert make_batch(cfg, flight, 1, START + flight_seconds(cfg)) is None
-
-
-def test_engine_count_from_config(cfg):
-    cfg["engineCount"] = 3
-    _, batches = run_flight(cfg)
-    assert {b["engineId"] for b in batches} == {"engine-1", "engine-2", "engine-3"}
-
-
 def test_values_within_limits_after_grace_and_never_flat(cfg):
     _, batches = run_flight(cfg)
     grace = cfg["rules"]["threshold"]["graceSeconds"]

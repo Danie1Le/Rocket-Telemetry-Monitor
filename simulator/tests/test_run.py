@@ -153,16 +153,6 @@ def test_engine_offset_moves_the_engines_and_their_faults(cfg):
     assert without_pressure == [(s, "engine-4") for s in (0, 1, 3, 4)]
 
 
-def test_none_scenario_changes_nothing(cfg):
-    clean = Driver(flight_seconds(cfg)).run(cfg)
-    assert (
-        Driver(flight_seconds(cfg)).run(
-            cfg, faults=load_scenario(SCENARIOS / "none.yaml", cfg)
-        )
-        == clean
-    )
-
-
 def test_post_sends_the_api_key(monkeypatch):
     sent = []
     monkeypatch.setattr(

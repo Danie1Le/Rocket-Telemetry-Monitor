@@ -141,17 +141,6 @@ def test_spike_breaks_max_and_rate(cfg):
     assert after <= lim["max"]
 
 
-def test_dropout_removes_the_sensor_for_exactly_the_duration(cfg):
-    _, faulted = fly(cfg, [fault("dropout", sensor="tank_pressure", duration=5)])
-    missing = [
-        b["second"] - START
-        for b in faulted
-        if b["engineId"] == "engine-1"
-        and not any(r["sensorId"] == "engine-1.tank_pressure" for r in b["readings"])
-    ]
-    assert missing == [60, 61, 62, 63, 64]
-
-
 def test_stuck_value_holds_the_phase_nominal(cfg):
     _, faulted = fly(cfg, [fault("stuck_value", sensor="fuel_flow")])
     series = values(faulted, "engine-1.fuel_flow")

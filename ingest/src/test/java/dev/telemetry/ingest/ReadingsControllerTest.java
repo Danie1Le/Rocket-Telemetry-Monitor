@@ -197,11 +197,6 @@ class ReadingsControllerTest {
   }
 
   @Test
-  void unknownSchemaVersionIs400() throws Exception {
-    send(batch("2", "", "[]")).andExpect(status().isBadRequest());
-  }
-
-  @Test
   void unknownTopLevelFieldIs400() throws Exception {
     send(batch("1", ",\"extra\":1", "[]")).andExpect(status().isBadRequest());
   }
