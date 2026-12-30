@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 import pytest
+from jsonschema import ValidationError
 from redis.exceptions import LockNotOwnedError
 
 from processor import __main__ as proc
@@ -178,6 +179,28 @@ def test_a_failed_write_is_retried_by_the_redelivery(fake, monkeypatch):
     assert published == written
     alerts.record(batch(10, spike=[10]), published.append)
     assert len(written) == len(published) == 2  # written once, then cleared
+
+
+def test_an_event_that_breaks_the_contract_is_dropped_and_the_others_written(
+    fake, monkeypatch, caplog
+):
+    _, written = fake
+    for n in range(10):
+        alerts.record(batch(n))
+
+    def write(event):
+        if event["rule"] == "threshold":
+            raise ValidationError("alertKey is malformed")
+        written.append(event)
+
+    monkeypatch.setattr(alerts, "_write", write)
+    published = []
+    alerts.record(batch(10, spike=[10]), published.append)
+    alerts.record(batch(11), published.append)
+
+    assert [(e["event"], e["rule"]) for e in published] == [("open", "rate_of_change")]
+    assert {e["rule"] for e in written} == {"rate_of_change"}
+    assert "alertKey is malformed" in caplog.text
 
 
 def critical_open(sensor_id="engine-1.chamber_temp") -> dict:
@@ -382,6 +405,101 @@ def test_a_batch_that_keeps_failing_is_dead_lettered_after_the_wait(fake, monkey
     assert dead == [batch(10, spike=[10])]
     assert opened(published) == SPIKE_11_OPENS
     assert cursor(valkey) == SECOND + 13
+
+
+def test_an_unwritable_alert_does_not_dead_letter_the_batches_after_it(monkeypatch):
+    # A flight in 1970: its openedAt has too few digits for the contract's alertKey.
+    valkey, flight_id = FakeValkey(), "19700101T000005Z-abcd"
+    monkeypatch.setattr(alerts, "_valkey", lambda: valkey)
+
+    def at(second, **faults):
+        message = batch(0, flight_id=flight_id, **faults)
+        shift = second - SECOND
+        for readings in message["readings"].values():
+            for r in readings:
+                r["ts"] += shift * 1000
+        return {**message, "second": second}
+
+    for second in range(5, 9):
+        alerts.buffer(at(second, missing=list(CONFIG["sensorTypes"])), 0)
+    alerts.buffer(at(9), 0)
+    for now in (0, WAIT):
+        alerts.drain_all(now, unexpected, unexpected)
+
+    assert int(valkey.data[f"cursor:{flight_id}:engine-1"]) == 10
+    assert alerts.BUFFERED not in valkey.data
+
+
+BAD_DATE = "20261399T999999Z-abcd"  # matches the contract's pattern
+
+
+def test_an_engine_whose_flight_id_is_no_date_is_dead_lettered_and_forgotten(
+    fake, caplog
+):
+    valkey, _ = fake
+    batches = [batch(n, flight_id=BAD_DATE) for n in (0, 1)]
+    for message in batches:
+        alerts.buffer(message, 0)
+    published, dead = [], []
+    alerts.drain_all(0, published.append, dead.append)
+
+    assert dead == batches
+    assert published == []
+    assert valkey.data == {}  # no buffer, cursor or `buffered` member left to retry
+    assert BAD_DATE in caplog.text
+
+    # One whose buffer has already expired is forgotten too.
+    valkey.sadd(alerts.BUFFERED, f"{BAD_DATE}:engine-1")
+    alerts.drain_all(0, published.append, unexpected)
+    assert valkey.data == {}
+
+
+def test_a_batch_of_a_bad_flight_id_stays_buffered_until_the_dlq_has_it(fake):
+    valkey, _ = fake
+    batches = [batch(n, flight_id=BAD_DATE) for n in (0, 1)]
+    for message in batches:
+        alerts.buffer(message, 0)
+    dead = []
+
+    def second_send_fails(message):
+        if dead:
+            raise ConnectionError("DLQ unreachable")
+        dead.append(message)
+
+    alerts.drain_all(0, unexpected, second_send_fails)
+    assert len(valkey.data[f"buffer:{BAD_DATE}:engine-1"]) == 1
+    alerts.drain_all(0, unexpected, dead.append)
+
+    assert dead == batches
+    assert valkey.data == {}
+
+
+def test_a_future_batch_is_dead_lettered_and_later_batches_still_alert(
+    fake, monkeypatch, caplog
+):
+    valkey, _ = fake
+    puts, published, clock = [], [], SimpleNamespace(now=SECOND)
+    table = SimpleNamespace(put_item=lambda Item, **kwargs: puts.append(Item))
+    monkeypatch.setattr(proc.readings, "_table", lambda: table)
+    monkeypatch.setattr(proc.time, "time", lambda: clock.now)
+    sqs = FakeSqs()
+
+    def deliver(message):
+        proc.handle(sqs, "q", "dlq", sqs_message(message))
+        alerts.drain_all(clock.now, published.append, unexpected)
+
+    future = batch(0, missing=list(CONFIG["sensorTypes"]))
+    deliver({**future, "second": SECOND + 10**6})
+    assert sqs.calls == ["send", "delete"]
+    assert puts == [] and valkey.data == {}
+    assert f"second {SECOND + 10**6} is in the future" in caplog.text
+
+    last = WAIT + 5  # long enough for the future batch to have been waited for
+    for n in range(last + 1):
+        clock.now = SECOND + n
+        deliver(batch(n, spike=[last]))
+    assert {openedAt for _, openedAt in opened(published)} == {MS + last * 1000}
+    assert cursor(valkey) == SECOND + last + 1
 
 
 def test_poll_drains_a_tail_behind_a_gap_with_no_new_message(fake, monkeypatch):
