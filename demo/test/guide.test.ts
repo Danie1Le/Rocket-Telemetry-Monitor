@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { sensors } from "../src/config";
+import { flightSeconds } from "../src/flight";
 import { guidance } from "../src/guide";
-import { advance, FAULT_BUTTONS, inject, startLive, type FaultButton, type Live } from "../src/live";
+import { advance, ASCENT, FAULT_BUTTONS, inject, startLive, type FaultButton, type Live } from "../src/live";
 import { START } from "./flights";
 
 /** A live Flight at `seconds` of flight time, with each button pressed at the time given. */
@@ -62,5 +64,61 @@ describe("guidance", () => {
     expect(guidance(at(150))).toBe(ANY);
     expect(guidance(at(129.999, [["stuck", 70]]))).toBe(TRY_DRIFT);
     expect(guidance(at(130, [["stuck", 70]]))).toBe(ANY);
+  });
+
+  it("says so when an injected Fault comes too late in ascent for its Rule", () => {
+    const TOO_LATE = "Engine cutoff comes before its Rule can fire. Fly again to see it.";
+    const drift: [FaultButton, number][] = [["drift", 150]];
+    expect(guidance(at(150.5, drift))).toBe(`Next: drift on vibration at T+151.0 s. ${TOO_LATE}`);
+    expect(guidance(at(155, drift))).toBe(`Now: drift on vibration. ${TOO_LATE}`);
+    expect(guidance(at(156, [["stuck", 155]]))).toBe(`Now: stuck on fuel_flow. ${TOO_LATE}`);
+  });
+
+  it("counts an Alert already open and kept open, and answers again when another Fault is added", () => {
+    // Two drifts back to back: the first Alert closes as the second starts, too late to raise its own.
+    expect(guidance(at(151, [["drift", 119], ["drift", 149]]))).toMatch(/^Now: drift on vibration\. Engine cutoff comes /);
+    // A second dropout during the first extends its Alert.
+    expect(guidance(at(103.5, [["dropout", 100], ["dropout", 102]]))).toMatch(/^Now: dropout .* fires once it is missing/);
+    // Looking ahead changes nothing in the Flight itself.
+    const live = at(100.5, [["drift", 100]]);
+    const before = structuredClone(live);
+    guidance(live);
+    expect(live).toEqual(before);
+  });
+
+  it.each([
+    ["spike", "threshold"],
+    ["dropout", "dropout"],
+    ["stuck", "flatline"],
+    ["drift", "drift"],
+  ] as const)("promises %s an Alert exactly when its Rule raises one, pressed in any second of ascent", { timeout: 60_000 }, (button, rule) => {
+    const cutoff = flightSeconds(sensors) - sensors.phases.at(-1)!.durationSeconds;
+    const wrong: string[] = [];
+    const flown = at(ASCENT + 0.5);
+    for (let pressed = ASCENT; pressed < cutoff; pressed++, advance(flown, 1000)) {
+      const live = structuredClone(flown);
+      const { sensor, startSecond: start, durationSeconds } = inject(live, button);
+      const end = start + durationSeconds;
+      const said = new Set<string>();
+      for (; live.time < end * 1000 && live.time < flightSeconds(sensors) * 1000; advance(live, 500)) {
+        const line = guidance(live);
+        const now = live.time / 1000;
+        const aboutIt = now < start ? `Next: ${button} on ${sensor} at T+${start}.0 s.` : `Now: ${button} on ${sensor}.`;
+        if (line.startsWith(aboutIt)) said.add(line.includes(` ${rule} Rule fires `) ? "fires" : "does not");
+      }
+      advance(live, 1_000_000);
+      const raised = live.alerts.some(
+        (a) =>
+          a.rule === rule &&
+          a.sensorId === `engine-1.${sensor}` &&
+          a.openedAt < (START + end) * 1000 &&
+          (a.closedAt ?? Infinity) > (START + start) * 1000,
+      );
+      const truth = raised ? "fires" : "does not";
+      // Before the Rules settle and after engine cutoff the line is about the Phase, not the Fault.
+      if ([...said].some((claim) => claim !== truth)) wrong.push(`T+${pressed}: says ${[...said]}, ${truth}`);
+      if (pressed >= 45) expect(said.size).toBe(1);
+    }
+    expect(wrong).toEqual([]);
   });
 });
