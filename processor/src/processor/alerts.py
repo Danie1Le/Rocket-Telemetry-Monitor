@@ -4,6 +4,10 @@ Batches reach the rules through a per-engine reorder buffer in Valkey (`buffer`,
 so the rules see each engine's seconds in order even though SQS reorders messages
 (docs/adr/0001-reorder-buffer-for-rule-evaluation.md).
 
+A batch's state is read in one call and saved in one transaction, however many rules and
+sensors there are: every call is a network round trip, and an engine catches up only as
+fast as its batches' calls.
+
 Each rule-state key also holds the events its rule raised but that are not yet written
 (`pending`). They are saved with the state in one atomic update and cleared only once
 written (and an open published), so a failed write is retried by the redelivery even though the rule then skips
@@ -32,9 +36,24 @@ log = logging.getLogger("processor")
 
 TTL_SECONDS = 7 * 24 * 60 * 60
 STATE_TTL_SECONDS = 24 * 60 * 60
-# Renewed before each batch, so a drainer that dies frees its engine within this.
+# Renewed between batches, so a drainer that dies frees its engine within this.
 DRAIN_LOCK_SECONDS = 10
 BUFFERED = "buffered"  # set of "<flightId>:<engineId>" whose buffer is not empty
+# What `_leave` does, in one step.
+LEAVE_BUFFER = """
+local buffer, cursor, buffered = unpack(KEYS)
+local engine, ttl, to = unpack(ARGV, 1, 3)
+if to ~= '' then
+    -- Never back: a drainer whose lock expired mid-record may finish after the next one.
+    local at = redis.call('get', cursor)
+    if at and tonumber(at) > tonumber(to) then to = at end
+    redis.call('set', cursor, to, 'EX', ttl)
+end
+for i = 4, #ARGV do redis.call('hdel', buffer, ARGV[i]) end
+local left = redis.call('exists', buffer)
+if left == 0 then redis.call('srem', buffered, engine) end
+return left
+"""
 VALUE_RULES = {
     "threshold": rules.threshold,
     "rate_of_change": rules.rate_of_change,
@@ -58,21 +77,22 @@ def _sns():
     return boto3.client("sns")
 
 
-def _update(key: str, change):
-    """Save change(state) -> (new state, result) to `key` atomically and return result.
+def _update(keys: list[str], change):
+    """Save change(states) -> ({key: new state}, result) atomically and return result.
 
-    WATCH makes EXEC fail if another processor wrote the key in between; redis-py then
-    reruns `change` on the newer state.
+    WATCH makes EXEC fail if another processor wrote one of `keys` in between; redis-py
+    then reruns `change` on the newer states.
     """
 
     def apply(pipe):
-        raw = pipe.get(key)
-        state, result = change(json.loads(raw) if raw else {})
+        states = [json.loads(raw) if raw else {} for raw in pipe.mget(keys)]
+        changed, result = change(states)
         pipe.multi()
-        pipe.set(key, json.dumps(state), ex=STATE_TTL_SECONDS)
+        for key, state in changed.items():
+            pipe.set(key, json.dumps(state), ex=STATE_TTL_SECONDS)
         return result
 
-    return _valkey().transaction(apply, key, value_from_callable=True)
+    return _valkey().transaction(apply, *keys, value_from_callable=True)
 
 
 def detect(message: dict) -> dict[str, list[dict]]:
@@ -83,29 +103,37 @@ def detect(message: dict) -> dict[str, list[dict]]:
     """
     config = load_sensors()
     flight_id, phase, second = message["flightId"], message["phase"], message["second"]
-
-    def phase_start(starts):
-        # The earliest second seen in a phase is its start, whatever the arrival order.
-        starts[phase] = min(starts.get(phase, second), second)
-        return starts, starts[phase]
-
-    seconds_in_phase = second - _update(f"phase:{flight_id}", phase_start)
-    pending = {}
+    phase_key, runs = f"phase:{flight_id}", []
     for sensor_type in config["sensorTypes"]:
         sensor_id = f"{message['engineId']}.{sensor_type}"
         readings = message["readings"].get(sensor_id, [])
         corrupt = message.get("rejectedCounts", {}).get(sensor_id, 0)
-        ctx = rules.Context(
-            flight_id, sensor_id, phase, seconds_in_phase, second, corrupt
-        )
         to_run = {**VALUE_RULES} if readings else {}
         to_run["dropout"] = rules.dropout
-
         for name, rule in to_run.items():
             key = f"rule:{flight_id}:{sensor_id}:{name}"
-            if events := _update(key, partial(_step, rule, config, readings, ctx)):
+            runs.append((key, rule, sensor_id, readings, corrupt))
+
+    def run_all(states):
+        starts, *states = states
+        # The earliest second seen in a phase is its start, whatever the arrival order.
+        start = min(starts.get(phase, second), second)
+        changed, pending = {}, {}
+        # Every engine of the flight WATCHes this key, so a write to it reruns the others'
+        # rules. A start only moves earlier, so those writes, and the reruns, come to an end.
+        if starts.get(phase) != start:
+            changed[phase_key] = {**starts, phase: start}
+        for run, state in zip(runs, states, strict=True):
+            key, rule, sensor_id, readings, corrupt = run
+            ctx = rules.Context(
+                flight_id, sensor_id, phase, second - start, second, corrupt
+            )
+            changed[key] = _step(rule, config, readings, ctx, state)
+            if events := changed[key]["pending"]:
                 pending[key] = events
-    return pending
+        return changed, pending
+
+    return _update([phase_key, *(key for key, *_ in runs)], run_all)
 
 
 def _step(rule, config, readings, ctx, state):
@@ -117,7 +145,7 @@ def _step(rule, config, readings, ctx, state):
         for e in events
     ]
     state["pending"] = waiting + events
-    return state, state["pending"]
+    return state
 
 
 def record(message: dict, publish=lambda event: None) -> None:
@@ -138,7 +166,7 @@ def record(message: dict, publish=lambda event: None) -> None:
                 continue
             if event["event"] == "open":
                 publish(event)
-        _update(key, partial(_written, events))
+        _update([key], partial(_written, key, events))
 
 
 def buffer(messages: list[dict], now: int) -> None:
@@ -148,7 +176,7 @@ def buffer(messages: list[dict], now: int) -> None:
     rule state does. A redelivery, or a second copy in `messages`, keeps the first batch
     and its buffered time (`now`, epoch seconds).
     """
-    # One transaction, so `_forget` never drops an engine with a batch buffered.
+    # One transaction, so LEAVE_BUFFER never forgets an engine with a batch buffered.
     pipe = _valkey().pipeline()
     for message in messages:
         engine = f"{message['flightId']}:{message['engineId']}"
@@ -176,24 +204,25 @@ def drain(engine: str, now: int, publish, dead_letter) -> None:
         return  # its holder, or the next poll, records what is buffered
     try:
         wait = load_sensors()["reorderWaitSeconds"]
-        key, cursor = f"buffer:{engine}", f"cursor:{engine}"
+        key = f"buffer:{engine}"
         try:
-            second = int(valkey.get(cursor) or _flight_start(engine))
+            second = int(valkey.get(f"cursor:{engine}") or _flight_start(engine))
         except ValueError as e:
             log.warning("%s: every batch dead-lettered: %s", engine, e)
             for s, held in valkey.hgetall(key).items():
                 lock.reacquire()  # as below: raises if another drainer took over
                 dead_letter(json.loads(held)["message"])
                 valkey.hdel(key, int(s))  # only once the DLQ has it
-            valkey.transaction(partial(_forget, key, engine), key)
+            _leave(engine)
             return
+        batches = {}
         while True:
-            batches = {int(s): json.loads(b) for s, b in valkey.hgetall(key).items()}
-            if done := [s for s in batches if s < second]:
-                valkey.hdel(key, *done)
-            later = sorted(s for s in batches if s > second)
+            if second not in batches:
+                # What was read is used up, or this second is missing: see what has arrived.
+                held = valkey.hgetall(key)
+                batches = {int(s): json.loads(b) for s, b in held.items()}
+            later, done = [s for s in batches if s > second], []
             if second in batches:
-                lock.reacquire()  # raises if it expired and another drainer took over
                 held = batches[second]
                 try:
                     record(held["message"], publish)
@@ -202,17 +231,22 @@ def drain(engine: str, now: int, publish, dead_letter) -> None:
                         raise  # the next drain retries it
                     log.exception("%s: second %d dead-lettered", engine, second)
                     dead_letter(held["message"])
+                done = [second]
                 second += 1
             elif later and now - min(batches[s]["at"] for s in later) >= wait:
                 log.warning(
-                    "%s: rules skip seconds %d-%d", engine, second, later[0] - 1
+                    "%s: rules skip seconds %d-%d", engine, second, min(later) - 1
                 )
-                second = later[0]
+                second = min(later)
             else:
-                break
+                _leave(engine, done=[s for s in batches if s < second])
+                return
             # After the record: a crash in between records the batch again, idempotently.
-            _update(cursor, partial(_advance, second))
-        valkey.transaction(partial(_forget, key, engine), key)
+            if not _leave(engine, second, done):
+                return
+            # Before every batch but the first, for which the lock is new: raises if it
+            # expired and another drainer took over.
+            lock.reacquire()
     finally:
         with suppress(LockNotOwnedError):  # lost mid-record; keep the real error
             lock.release()
@@ -228,16 +262,12 @@ def drain_all(now: int, publish, dead_letter) -> None:
             log.exception("draining %s failed", engine.decode())
 
 
-def _advance(second, cursor):
-    # Never back: a drainer whose lock expired mid-record may finish after the next one.
-    return max(cursor or second, second), None
-
-
-def _forget(key, engine, pipe):
-    # WATCHed: a batch buffered meanwhile aborts the removal (a hash with no field is gone).
-    if not pipe.exists(key):
-        pipe.multi()
-        pipe.srem(BUFFERED, engine)
+def _leave(engine: str, cursor="", done=()) -> bool:
+    """Drop the `done` seconds from the engine's buffer and move its cursor on, if one is
+    given. An engine left with nothing buffered is forgotten: False."""
+    keys = f"buffer:{engine}", f"cursor:{engine}", BUFFERED
+    args = engine, STATE_TTL_SECONDS, cursor, *done
+    return bool(_valkey().eval(LEAVE_BUFFER, len(keys), *keys, *args))
 
 
 def _flight_start(engine: str) -> int:
@@ -275,9 +305,10 @@ def notify(event: dict) -> None:
     _valkey().set(key, 1, ex=load_sensors()["alertCooldownSeconds"])
 
 
-def _written(events, state):
+def _written(key, events, states):
+    [state] = states
     state["pending"] = [e for e in state.get("pending", []) if e not in events]
-    return state, None
+    return {key: state}, None
 
 
 def _write(event: dict) -> bool:

@@ -43,11 +43,11 @@ class Valkey:
     def __init__(self):
         self.data = {}
 
-    def transaction(self, apply, key, **kwargs):
+    def transaction(self, apply, *keys, **kwargs):
         return apply(self)
 
-    def get(self, key):
-        return self.data.get(key)
+    def mget(self, keys):
+        return [self.data.get(key) for key in keys]
 
     def multi(self):
         pass
