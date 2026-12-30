@@ -58,7 +58,8 @@ def handle(sqs, queue_url: str, dlq_url: str, messages: list[dict]) -> None:
             )
     if stored:
         try:
-            alerts.buffer([body for _, body in stored], now)
+            # Not `now`: storing can take seconds, and the reorder wait starts here.
+            alerts.buffer([body for _, body in stored], int(time.time()))
             done += [message for message, _ in stored]
         except Exception:
             ids = [message["MessageId"] for message, _ in stored]

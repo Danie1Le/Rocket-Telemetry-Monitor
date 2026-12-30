@@ -618,6 +618,43 @@ def test_poll_drains_a_tail_behind_a_gap_with_no_new_message(fake, monkeypatch):
     assert alerts.BUFFERED not in valkey.data
 
 
+def test_time_spent_storing_does_not_shorten_the_wait_for_a_redelivery(
+    fake, monkeypatch, caplog
+):
+    published, sqs = [], FakeSqs()
+    clock = SimpleNamespace(now=SECOND + 11)
+    monkeypatch.setattr(alerts, "notify", published.append)
+    monkeypatch.setattr(proc.time, "time", lambda: clock.now)
+    for n in range(10):
+        arrive(n, clock.now, published)
+
+    def poll_at(t, messages, store):
+        clock.now = SECOND + 11 + t
+        monkeypatch.setattr(proc.readings, "store", store)
+        received = {"Messages": [sqs_message(m) for m in messages]}
+        sqs.receive_message = lambda **kwargs: received
+        proc.poll(sqs, "q", "dlq", wait_seconds=0)
+
+    def store_only_11(items):
+        clock.now += 12
+        return [False, True]
+
+    def store_10_while_another_processor_drains(items):
+        clock.now += 10
+        alerts.drain_all(clock.now, published.append, unexpected)
+        clock.now += 2
+        return [True]
+
+    late = batch(10, spike=[10])
+    poll_at(0, [late, batch(11)], store_only_11)
+    # Redelivered after the visibility timeout. The other drain is 41 s after the first
+    # receive, but only 29 s after second 11 was buffered.
+    poll_at(31, [late], store_10_while_another_processor_drains)
+
+    assert opened(published) == SPIKE_OPENS
+    assert "rules skip" not in caplog.text
+
+
 def test_a_redelivered_batch_already_recorded_is_dropped(fake):
     valkey, _ = fake
     published = []
