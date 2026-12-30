@@ -130,37 +130,102 @@ uv run --project simulator scripts/measure.py <command>   # scale, sustained, de
 scripts/kind-down.sh
 ```
 
-`GET /alerts` returns a Flight's Alerts. Both `GET /alerts` and `POST /readings` need the `X-Api-Key` header. `scripts/kind-up.sh` generates the key into the Secret `ingest-api-key`. Only `/actuator/health` (and its `liveness` and `readiness` groups) is open; no other Actuator endpoint is exposed. In the example below, `curl -H @-` reads the header from stdin, which keeps the key off the command line. Flight ids are in `kubectl --context kind-telemetry -n telemetry logs deploy/simulator`.
+| Command | Takes | Success looks like |
+|---|---|---|
+| `kind-up.sh` | 3 to 5 minutes on a CI runner, longer on a slow connection | The last line starts with `Ready:`, and `curl http://localhost:8080/actuator/health` says `"status":"UP"` |
+| `e2e.py` | 1.5 to 3.5 minutes per Scenario, up to 14 minutes for all six | `PASS <scenario>` for each Scenario, then a table of the Alerts and their detection times |
+| `measure.py sustained --rate 30` | 10 minutes of load | `PASS` on the last line. A slower machine may need a lower rate |
+| `measure.py scale` | 8 minutes of load | One line per step with nothing failed or dropped, then the scale-up and scale-down times |
+| `measure.py detection` | About 70 minutes (10 runs of 4 Scenarios) | No `FAIL` line, then the median and maximum times |
+| `measure.py chaos` | 1 minute of load | `PASS` on the last line |
+| `kind-down.sh` | Under a minute | `kind get clusters` no longer lists `telemetry` |
+
+`sustained`, `scale` and `chaos` also wait for the queue to empty before and after the load, up to 10 minutes each time.
+
+`GET /alerts` returns a Flight's Alerts. Both `GET /alerts` and `POST /readings` need the `X-Api-Key` header. `scripts/kind-up.sh` generates the key into the Secret `ingest-api-key`. Only `/actuator/health` (and its `liveness` and `readiness` groups) is open; no other Actuator endpoint is exposed. In the example below, `curl -H @-` reads the header from stdin, which keeps the key off the command line.
+
+This prints the id of the latest Flight:
+
+```bash
+kubectl --context kind-telemetry -n telemetry logs deploy/simulator | awk '/ started$/ {id=$4} END {print id}'
+```
+
+Put it in place of `<id>`:
 
 ```bash
 key=$(kubectl --context kind-telemetry -n telemetry get secret ingest-api-key -o jsonpath='{.data.key}' | base64 -d)
 curl -H @- "http://localhost:8080/alerts?flightId=<id>" <<<"X-Api-Key: $key"
 ```
 
+A normal Flight raises no Alerts, so the answer is `[]`. To see some, fly the `spike` Scenario with `e2e.py` and use the Flight id it prints.
+
 ## Run one service on the host
 
-`docker compose up -d` starts only the emulators: ElasticMQ (SQS, 9324), DynamoDB Local (8000), moto (SNS, 5000), Valkey (6379), and an `init` container that creates the `readings` and `alerts` tables and the `alerts` topic. Ingest's defaults already point at them:
+`docker compose up -d` starts only the emulators: ElasticMQ (SQS, 9324), DynamoDB Local (8000), moto (SNS, 5000), Valkey (6379), and an `init` container that creates the `readings` and `alerts` tables and the `alerts` topic. The tables are ready when `docker compose logs init` ends with `topic alerts ok`. Start the services after that, each in its own terminal at the repo root.
+
+The processor answers its health check on port 8080, so ingest runs on 8090 here. The kind cluster also uses 8080: delete it first.
+
+Ingest needs a key. Its other defaults already point at the emulators. It is up when it logs `Started IngestApplication`:
 
 ```bash
 docker compose up -d
 export INGEST_API_KEY=$(od -An -tx1 -N16 /dev/urandom | tr -d ' \n')   # ingest will not start without one
-(cd ingest && ./gradlew bootRun)               # :8080
-uv run --project simulator python -m simulator # posts to http://localhost:8080/readings
+echo "$INGEST_API_KEY"                                                # the simulator needs the same key
+(cd ingest && SERVER_PORT=8090 ./gradlew bootRun)
 ```
+
+The processor has no defaults, so set all of these. It is running when `curl -i http://localhost:8080/healthz` answers 200. If it logs `Could not connect to the endpoint URL`, the emulators are not up:
+
+```bash
+export AWS_DEFAULT_REGION=us-east-2 AWS_ACCESS_KEY_ID=local AWS_SECRET_ACCESS_KEY=local
+export AWS_ENDPOINT_URL_SQS=http://localhost:9324
+export AWS_ENDPOINT_URL_DYNAMODB=http://localhost:8000
+export AWS_ENDPOINT_URL_SNS=http://localhost:5000
+export QUEUE_URL=http://localhost:9324/000000000000/telemetry-readings
+export DLQ_URL=http://localhost:9324/000000000000/telemetry-readings-dlq
+export READINGS_TABLE=readings ALERTS_TABLE=alerts
+export ALERTS_TOPIC_ARN=arn:aws:sns:us-east-2:123456789012:alerts
+export VALKEY_URL=redis://localhost:6379/0
+uv run --project processor python -m processor
+```
+
+The simulator logs `flight <id> started`, then sends one Batch a second. With `SCENARIO=scenarios/spike.yaml` set, every Flight raises two Alerts about a minute in:
+
+```bash
+export INGEST_API_KEY=<the key printed above>
+INGEST_URL=http://localhost:8090/readings uv run --project simulator python -m simulator
+```
+
+Read a Flight's Alerts on port 8090, with the same key:
+
+```bash
+curl -H @- "http://localhost:8090/alerts?flightId=<id>" <<<"X-Api-Key: <key>"
+```
+
+Stop each service with Ctrl+C, then run `docker compose down`.
 
 ## Tests
 
 ```bash
-cd simulator && uv run pytest
-cd processor && uv run pytest -m "not integration"
-cd processor && uv run pytest -m integration              # Testcontainers: needs Docker, not docker compose
-cd ingest && ./gradlew spotlessCheck test
-cd ingest && ./gradlew integrationTest
+(cd simulator && uv run pytest)
+(cd processor && uv run pytest -m "not integration")
+(cd processor && uv run pytest -m integration)            # Testcontainers: needs Docker, not docker compose
+(cd ingest && ./gradlew spotlessCheck test)
+(cd ingest && ./gradlew integrationTest)                  # Testcontainers too
 ```
+
+Each takes about a minute or less on a CI runner. pytest ends with `passed`, Gradle with `BUILD SUCCESSFUL`.
 
 ## CI
 
 `.github/workflows/ci.yml` runs on every push: ruff, pytest with coverage gates (simulator, processor), Gradle checks (ingest) and terraform fmt/validate/tflint. The Testcontainers integration tests (processor), `integrationTest` (ingest) and the image builds run on pull requests only. The `kind` e2e run is on pull requests, pushes to `main` and manual runs.
+
+## Limitations
+
+- **A silent engine raises no Alert.** Rules run only when Batches arrive. If an engine stops sending, nothing fires, and an Alert that was open stays open. An Alert still open when its Flight ends stays open too.
+- **A Rule opens and closes an Alert at the same limit.** There is no second, safer limit for closing, so a value that keeps crossing the limit can raise several Alerts.
+- **Few Alerts are emailed.** Only critical ones are (`chamber_temp` and `tank_pressure`), and only when they open, not when they close. After an email, the same Sensor sends no other for 10 minutes, whatever the Rule or Flight. Locally, no email is sent at all.
+- **Stored Readings do not keep Flights apart.** The `readings` table is keyed by Sensor and second, without the Flight. If two Flights of the same engine run at once, each second keeps only the Readings that arrive first. The Rules still check both Flights.
 
 ## More
 
