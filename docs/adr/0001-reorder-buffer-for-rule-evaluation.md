@@ -20,6 +20,7 @@ The rules run per flight and engine strictly in batch-second order, through a re
 - A missing second is given up once the earliest later batch has been buffered for `reorderWaitSeconds` (sensors.yaml, 40 s: the 30 s visibility timeout plus margin to receive and store the redelivery). The wait counts from when that batch entered the buffer, after its readings were stored. The rules then see it as absent, exactly like a batch that was never sent, and draining continues. A batch that arrives after that is stored but dropped from the rules.
 - A drain of every buffered engine runs on every poll-loop iteration whose receive succeeds, after the received messages are buffered and before the next receive, so a tail behind a gap drains even when no new message arrives (a long poll takes at most 20 s). A failed receive is retried after 5 s and skips that iteration's drain, so no second is given up while SQS is unreachable. The first drain after the outage can still give up one whose message has not been received yet.
 - One processor drains an engine at a time, under a Valkey lock with a 10 s TTL renewed between batches. The others only buffer. The engine's cursor is its next expected second and never moves back. A batch before the cursor is dropped, so a redelivery is never run twice.
+- Buffers, cursors and rule states expire 6 h after their last write, so Valkey's memory levels off on a long run. When an engine has no cursor, the drain cannot tell whether a batch was never checked or its cursor has expired. So it logs that engine's batches older than 5 h 55 min and drops them from the rules; their readings stay stored. A younger batch was never checked, or its cursor would still be there (the reasoning is at `MAX_AGE_WITHOUT_CURSOR_SECONDS` in `alerts.py`). A phase start is written only when a phase starts, so it lives 24 h.
 - The `lastTs` skip stays as a safety net. With the buffer it drops nothing in normal operation.
 
 ## Consequences
@@ -33,7 +34,9 @@ The rules run per flight and engine strictly in batch-second order, through a re
 - The future check trusts the processor's clock. If that clock runs more than 5 s behind ingest's, batches that ingest accepted can be dead-lettered.
 - The one-drainer-per-engine guarantee holds only while recording one batch takes less than the 10 s lock TTL. A slower drainer can overlap the next one. The idempotent rules absorb that (a critical email may go out twice), and the cursor never moves back.
 - Valkey now also holds up to `reorderWaitSeconds` of batches per engine while a second is missing.
-- A Valkey at its memory limit refuses writes and evicts nothing. New messages then stay on the queue, and reach the DLQ after 3 receives. The drain stops too, because its lock is a write, until keys expire (24 h) or Valkey is restarted, which loses the rule state.
+- After an outage longer than 6 h the rule state is gone. The batches that waited on the queue longer than that are stored but raise no alerts. An alert that was open stays open, and an alert event that was not yet written is lost.
+- A flight leaves about 8.6 KB per engine in Valkey for 6 h. An engine flying nonstop starts a flight every 190 s, so it holds about 115 flights, or 1 MB, and about 90 such engines fit in the 96 MB limit. This is an estimate: the size is measured by a test on a real Valkey, the rest is calculated.
+- A Valkey at its memory limit refuses writes and evicts nothing. New messages then stay on the queue, and reach the DLQ after 3 receives. The drain stops too, because its lock is a write, until enough keys expire (6 h after their last write; a buffer that expires takes its batches with it) or Valkey is restarted, which loses the rule state.
 
 ## Alternatives considered
 
