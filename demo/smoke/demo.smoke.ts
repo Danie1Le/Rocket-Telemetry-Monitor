@@ -55,6 +55,15 @@ test("a Flight ends with its Alerts, stops redrawing, and flies again", async ({
   expect(await framesIn(1000)).toBeLessThanOrEqual(flying + 1);
 });
 
+test("a link opens the demo with its Fault and speed", async ({ page }) => {
+  await page.clock.install();
+  await page.goto("?fault=drift&speed=4");
+  await expect(page.getByRole("button", { name: "4×" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("#status")).toHaveText("Injected drift on vibration from T+52.0 s.");
+  await page.clock.runFor(10_000);
+  await expect(page.locator("#alerts li", { hasText: "drift · engine-1.vibration" })).toBeVisible();
+});
+
 test("the built demo works", async ({ page, baseURL }) => {
   const errors: string[] = [];
   const foreign: string[] = [];
