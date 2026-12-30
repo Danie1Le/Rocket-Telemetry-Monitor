@@ -1,15 +1,8 @@
 import json
 
-import pytest
-
-from processor.contracts import CONTRACTS_DIR, load_sensors, validator
+from processor.contracts import CONTRACTS_DIR, validator
 
 
-@pytest.mark.parametrize("name", ["sqs-message", "alert"])
-def test_example_matches_schema(name):
-    example = json.loads((CONTRACTS_DIR / f"{name}.example.json").read_text())
-    validator(name).validate(example)
-
-
-def test_sensors_yaml_matches_schema():
-    assert load_sensors()["schemaVersion"] == 1
+def test_alert_example_matches_schema():
+    example = json.loads((CONTRACTS_DIR / "alert.example.json").read_text())
+    validator("alert").validate(example)

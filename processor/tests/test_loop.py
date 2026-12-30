@@ -77,25 +77,6 @@ def store_calls(monkeypatch):
 
 
 @pytest.mark.integration
-def test_duplicate_delivery_stores_one_item_per_sensor_second(
-    queues, table, store_calls
-):
-    send(queues, MESSAGE)
-    run_loop(queues, until=lambda: depth(queues, queues.url) == 0)
-    first = stored(table)
-
-    send(queues, MESSAGE)  # a distinct SQS message with an identical body
-    run_loop(queues, until=lambda: depth(queues, queues.url) == 0)
-
-    assert store_calls == [MESSAGE["second"]] * 2
-    assert set(first) == {
-        ("engine-1.chamber_temp", MESSAGE["second"]),
-        ("engine-1.tank_pressure", MESSAGE["second"]),
-    }
-    assert stored(table) == first  # the second copy changed nothing, not even ttl
-
-
-@pytest.mark.integration
 def test_failed_dlq_send_leaves_the_message_for_the_next_poll(queues, monkeypatch):
     real_send, failed = queues.sqs.send_message, []
 

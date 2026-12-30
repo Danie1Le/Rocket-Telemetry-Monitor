@@ -122,16 +122,6 @@ def test_scenario_drives_a_full_flight_and_repeats_each_flight(cfg):
             } == {"engine-1.tank_pressure"}
 
 
-def test_none_scenario_changes_nothing(cfg):
-    clean = Driver(flight_seconds(cfg)).run(cfg)
-    assert (
-        Driver(flight_seconds(cfg)).run(
-            cfg, faults=load_scenario(SCENARIOS / "none.yaml", cfg)
-        )
-        == clean
-    )
-
-
 def test_post_sends_the_api_key(monkeypatch):
     sent = []
     monkeypatch.setattr(

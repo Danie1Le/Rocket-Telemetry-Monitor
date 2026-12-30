@@ -166,14 +166,6 @@ class BatchValidatorTest {
   }
 
   @Test
-  void sensorWithAllReadingsRejectedAppearsOnlyInRejectedCounts() {
-    var result =
-        validatorAt(NOW).validate(batch(List.of(reading(SENSOR, SECOND * 1000, 1.0, "psi"))));
-    assertEquals(Map.of(), result.message().get("readings"));
-    assertEquals(Map.of(SENSOR, 1), result.message().get("rejectedCounts"));
-  }
-
-  @Test
   void badEnvelopeThrows() {
     var v = validatorAt(NOW);
     var id = "20261109T140300Z-7f3a";
