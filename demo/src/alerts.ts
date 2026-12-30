@@ -31,13 +31,13 @@ export function applyEvents(alerts: Alert[], events: AlertEvent[]): Alert[] {
 }
 
 /**
- * The Alert list's detail line. A dropout has no peak (`peakValue` null), so its own `detail`
- * stands in for one; times are flight time from `flightStartMs`.
+ * The Alert list's two lines: why the Rule fired, in its own words (`detail`), then the peak and
+ * times. A dropout has no peak (`peakValue` null); times are flight time from `flightStartMs`.
  */
-export function alertSummary(a: Alert, flightStartMs: number, unit: string): string {
-  const what = a.peakValue === null ? a.detail : `peak ${fourDigits.format(a.peakValue)} ${unit}`;
+export function alertLines(a: Alert, flightStartMs: number, unit: string): [why: string, record: string] {
+  const peak = a.peakValue === null ? "" : `peak ${fourDigits.format(a.peakValue)} ${unit} · `;
   const closed = a.closedAt === undefined ? "" : ` · closed ${tPlus(a.closedAt - flightStartMs)}`;
-  return `${what} · opened ${tPlus(a.openedAt - flightStartMs)}${closed}, in your browser`;
+  return [a.detail, `${peak}opened ${tPlus(a.openedAt - flightStartMs)}${closed}, in your browser`];
 }
 
 /**

@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { alertSummary, announcements, applyEvents, type Alert } from "../src/alerts";
+import { alertLines, announcements, applyEvents, type Alert } from "../src/alerts";
+import { sensors } from "../src/config";
+import { advance, FAULT_BUTTONS, inject, startLive } from "../src/live";
 import type { AlertEvent } from "../src/rules";
+import { START as FLIGHT_START } from "./flights";
 
 const key = { flightId: "20261130T075504Z-1a2b", sensorId: "engine-1.chamber_temp", rule: "threshold" } as const;
 const open: AlertEvent = {
@@ -69,24 +72,49 @@ const START = 1_000_000;
 const { event: _event, ...fields } = { ...open, openedAt: START + 48_000 };
 const alert: Alert = { ...fields, alertKey: "k" };
 
-describe("alertSummary", () => {
-  it("shows the peak with its unit", () => {
-    expect(alertSummary({ ...alert, peakValue: 4726.4 }, START, "K")).toBe(
+describe("alertLines", () => {
+  it("shows why the Rule fired, then the peak with its unit", () => {
+    expect(alertLines({ ...alert, peakValue: 4726.4 }, START, "K")).toEqual([
+      "chamber_temp 4000 K above max 3600 K for ascent",
       "peak 4,726 K · opened T+48.0 s, in your browser",
-    );
+    ]);
   });
 
   it("shows the closing time once closed", () => {
-    expect(alertSummary({ ...alert, closedAt: START + 50_000 }, START, "K")).toContain(
+    expect(alertLines({ ...alert, closedAt: START + 50_000 }, START, "K")[1]).toContain(
       "opened T+48.0 s · closed T+50.0 s, in your browser",
     );
   });
 
-  it("shows the detail for a dropout, which has no peak", () => {
+  it("shows no peak for a dropout, which has none", () => {
     const dropout = { ...alert, peakValue: null, detail: "tank_pressure missing for 3 s in ascent" };
-    expect(alertSummary(dropout, START, "bar")).toBe(
-      "tank_pressure missing for 3 s in ascent · opened T+48.0 s, in your browser",
-    );
+    expect(alertLines(dropout, START, "kPa")).toEqual([
+      "tank_pressure missing for 3 s in ascent",
+      "opened T+48.0 s, in your browser",
+    ]);
+  });
+
+  // The limits are sensors.yaml's for ascent; the measured values vary with the Flight.
+  it.each([
+    ["threshold", /^chamber_temp 4\d{3}(\.\d+)? K above max 3600 K for ascent$/, /^peak 4,\d{3} K · /],
+    ["rate_of_change", /^chamber_temp rose 1\d{4}(\.\d)? K\/s, above max 900 K\/s for ascent$/, /^peak 4,\d{3} K · /],
+    ["dropout", /^tank_pressure missing for 3 s in ascent$/, /^opened /],
+    ["flatline", /^fuel_flow unchanged at 250 kg\/s over 5 s for ascent$/, /^peak 250 kg\/s · /],
+    [
+      "drift",
+      /^vibration mean [34]\.\d+ g over 10 s is [01]\.\d+ g from nominal 3 g, above tolerance 0\.6 g for ascent$/,
+      /^peak \d\.\d+ g · /,
+    ],
+  ] as const)("says why %s fired, in the Rule's own words", (rule, why, record) => {
+    const live = startLive(FLIGHT_START, "seed-1");
+    advance(live, 30_000);
+    for (const button of FAULT_BUTTONS) inject(live, button);
+    advance(live, 40_000);
+    const raised = live.alerts.find((a) => a.rule === rule)!;
+    const { unit } = sensors.sensorTypes[raised.sensorId.slice("engine-1.".length)];
+    const lines = alertLines(raised, FLIGHT_START * 1000, unit);
+    expect(lines[0]).toMatch(why);
+    expect(lines[1]).toMatch(record);
   });
 });
 

@@ -1,6 +1,6 @@
 // The page: draws the live Flight (src/live.ts) and wires its controls. All behaviour lives in the
 // tested modules; this file only reads their state and writes the DOM.
-import { alertSummary, announcements, type Alert } from "./alerts";
+import { alertLines, announcements, type Alert } from "./alerts";
 import { H, stripPath, W, yRange } from "./chart";
 import { scenarios, sensors } from "./config";
 import { flightSeconds, phaseAt, phaseStart } from "./flight";
@@ -188,12 +188,13 @@ function drawAlerts(): void {
       items.set(alert.alertKey, item);
       alertList.prepend(item.li);
     }
-    const summary = alertSummary(alert, live.flight.start * 1000, unitOf(alert.sensorId));
+    const [why, record] = alertLines(alert, live.flight.start * 1000, unitOf(alert.sensorId));
     const html = alertHtml(alert);
-    if (html + summary !== item.html) {
-      item.html = html + summary;
+    if (html + why + record !== item.html) {
+      item.html = html + why + record;
       item.li.innerHTML = html;
-      item.li.querySelector(".muted")!.textContent = summary;
+      item.li.querySelector(".why")!.textContent = why;
+      item.li.querySelector(".muted")!.textContent = record;
       item.li.className = `${alert.severity} ${alert.closedAt === undefined ? "open" : "closed"}`;
     }
   }
@@ -203,6 +204,7 @@ function alertHtml(a: Alert): string {
   return (
     `<span class="state">${a.closedAt === undefined ? "OPEN" : "CLOSED"}</span>` +
     `<p class="what"><span class="sev">${a.severity.toUpperCase()}</span> ${a.rule} · <span class="nowrap">${a.sensorId}</span></p>` +
+    `<p class="why"></p>` +
     `<p class="muted"></p>`
   );
 }
