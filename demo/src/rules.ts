@@ -76,7 +76,8 @@ export type Point = Pick<Reading, "ts" | "value">;
  * drift and flatline, which already look back over seconds, close on the first normal reading.
  * closedAt is when the sensor returned to normal, not when the wait ended. The wait is measured in
  * reading time, and only an abnormal reading restarts it: a missing second does not, and counts
- * towards it. A Phase change ends it at once. An Alert still waiting when its Flight ends stays open.
+ * towards it. A Phase change ends it at once. An Alert still waiting when its Flight ends, or when
+ * its sensor goes silent or sends only corrupt readings for good, stays open.
  */
 export type Rule = (config: SensorsConfig, state: RuleState, readings: Point[], ctx: Context) => [RuleState, AlertEvent[]];
 

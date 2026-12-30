@@ -15,7 +15,8 @@ A threshold or rate_of_change alert closes once its readings have been normal fo
 first normal reading. closedAt is when the sensor returned to normal, not when the wait
 ended. The wait is measured in reading time, and only an abnormal reading restarts it: a
 missing second does not, and counts towards it. A phase change ends it at once. An alert
-still waiting when its flight ends stays open.
+still waiting when its flight ends, or when its sensor goes silent or sends only corrupt
+readings for good, stays open.
 """
 
 import math
