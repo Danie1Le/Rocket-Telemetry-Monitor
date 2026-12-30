@@ -6,9 +6,14 @@ import com.networknt.schema.SchemaLocation;
 import com.networknt.schema.SchemaRegistry;
 import com.networknt.schema.SpecificationVersion;
 import java.io.IOException;
+import java.math.BigInteger;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
+import java.time.format.ResolverStyle;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -32,8 +37,13 @@ public class BatchValidator {
   public record Result(int accepted, int rejected, Map<String, Object> message) {}
 
   private static final Pattern FLIGHT_ID = Pattern.compile("^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{4,}$");
+  private static final DateTimeFormatter FLIGHT_START =
+      DateTimeFormatter.ofPattern("uuuuMMdd'T'HHmmss'Z'").withResolverStyle(ResolverStyle.STRICT);
   private static final Pattern ENGINE_ID = Pattern.compile("^engine-[1-9][0-9]*$");
   private static final Pattern SENSOR_ID = Pattern.compile("^engine-[1-9][0-9]*\\.[a-z_]+$");
+
+  // The first second whose epoch millis have the 13 digits the contract's alertKey needs.
+  private static final long MIN_SECOND = 1_000_000_000L;
 
   private final Clock clock;
   private final Set<String> phases;
@@ -82,10 +92,10 @@ public class BatchValidator {
   }
 
   public Result validate(Batch b) {
-    if (!envelopeValid(b)) {
+    long receivedAt = clock.millis();
+    if (!envelopeValid(b, receivedAt)) {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "invalid batch envelope");
     }
-    long receivedAt = clock.millis();
     Map<String, List<Map<String, Object>>> valid = new LinkedHashMap<>();
     Map<String, Integer> rejectedCounts = new LinkedHashMap<>();
     int accepted = 0;
@@ -118,26 +128,54 @@ public class BatchValidator {
     return new Result(accepted, rejected, message);
   }
 
-  private boolean envelopeValid(Batch b) {
+  /**
+   * True if the id matches the contract and starts with a real UTC time, which the processor reads
+   * as the flight's first second. Its calendar has no year 0.
+   */
+  static boolean isFlightId(String id) {
+    if (id == null || !FLIGHT_ID.matcher(id).matches()) {
+      return false;
+    }
+    try {
+      return LocalDateTime.parse(id.substring(0, id.indexOf('-')), FLIGHT_START).getYear() > 0;
+    } catch (DateTimeParseException e) {
+      return false;
+    }
+  }
+
+  // A future second is refused: in the processor's reorder buffer it would take the drain past
+  // real seconds (ADR 0001).
+  // A stale one is not: its second would be a gap, which holds the engine's Rules for up to
+  // reorderWaitSeconds.
+  private boolean envelopeValid(Batch b, long now) {
     return b != null
         && Integer.valueOf(1).equals(b.schemaVersion())
-        && b.flightId() != null
-        && FLIGHT_ID.matcher(b.flightId()).matches()
+        && isFlightId(b.flightId())
         && phases.contains(b.phase())
         && b.engineId() != null
         && ENGINE_ID.matcher(b.engineId()).matches()
         && b.second() != null
-        && b.second() >= 0
-        && b.second() < Long.MAX_VALUE / 1000
+        && b.second() >= MIN_SECOND
+        && b.second() <= (now + futureMillis) / 1000
         && b.readings() != null
         && b.readings().stream().noneMatch(Objects::isNull);
+  }
+
+  // DynamoDB numbers: 0, or 1E-130 to 9.99...E+125 either side of it, in at most 38 digits, which
+  // only a BigInteger can exceed. False for NaN and infinity.
+  private static boolean isStorable(Number n) {
+    if (n instanceof BigInteger i) {
+      return i.abs().compareTo(BigInteger.TEN.pow(38)) < 0;
+    }
+    double size = Math.abs(n.doubleValue());
+    return size == 0 || (size >= 1e-130 && size < 1e126);
   }
 
   private boolean isValid(Batch b, Map<String, Object> r, long now) {
     if (!(r.get("sensorId") instanceof String id
         && (r.get("ts") instanceof Integer || r.get("ts") instanceof Long)
         && r.get("value") instanceof Number n
-        && Double.isFinite(n.doubleValue())
+        && isStorable(n)
         && r.get("unit") instanceof String unit)) {
       return false;
     }

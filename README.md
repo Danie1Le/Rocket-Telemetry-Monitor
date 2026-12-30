@@ -3,7 +3,7 @@
 [![ci](https://github.com/Danie1Le/Rocket-Telemetry-Monitor/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Danie1Le/Rocket-Telemetry-Monitor/actions/workflows/ci.yml?query=branch%3Amain)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**[Live demo](https://danie1le.github.io/Rocket-Telemetry-Monitor/)**: it runs in your browser and replays the recorded EKS run.
+**[Live demo](https://danie1le.github.io/Rocket-Telemetry-Monitor/)**: it runs in your browser and replays the recorded EKS run. Or open it with a Fault already on the way: [vibration drifts](https://danie1le.github.io/Rocket-Telemetry-Monitor/?fault=drift&speed=4) (at 4×), [fuel flow sticks](https://danie1le.github.io/Rocket-Telemetry-Monitor/?fault=stuck).
 
 Telemetry Monitor is a small streaming pipeline that watches telemetry from a simulated launch vehicle and raises Alerts when it detects anomalies.
 

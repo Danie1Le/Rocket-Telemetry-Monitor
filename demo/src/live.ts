@@ -19,6 +19,13 @@ export const AUTOMATIC_FAULTS: readonly { button: FaultButton; after: number }[]
   { button: "dropout", after: 18 },
 ];
 
+/**
+ * When a link's Fault starts (src/link.ts), in seconds from the Flight's start: early, but late
+ * enough that no Rule's grace hides or delays its Alerts, and in the gap between the automatic
+ * Faults, so it never merges with one. test/link.test.ts holds both for every button.
+ */
+export const LINK_FAULT_START = ASCENT + 12;
+
 /** One running Flight and everything the page shows of it. */
 export interface Live {
   /** Seeds every Flight of this run, restarts included. */
@@ -81,9 +88,9 @@ export function advance(live: Live, wallMs: number): void {
   }
 }
 
-/** Injects a button's Fault from the next second, whose Batch is not made yet, and returns it. */
-export function inject(live: Live, button: FaultButton): Fault {
-  const fault = scenarioFault(button, Math.floor(live.time / 1000) + 1);
+/** Injects a button's Fault, by default from the next second, whose Batch is not made yet, and returns it. */
+export function inject(live: Live, button: FaultButton, startSecond = Math.floor(live.time / 1000) + 1): Fault {
+  const fault = scenarioFault(button, startSecond);
   live.faults.push(fault);
   return fault;
 }

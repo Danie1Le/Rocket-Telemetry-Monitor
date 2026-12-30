@@ -25,8 +25,8 @@ export interface SensorsConfig {
   rateHz: number;
   phases: { name: PhaseName; durationSeconds: number; rampSeconds: number }[];
   rules: {
-    threshold: { graceSeconds: number };
-    rate_of_change: { graceSeconds: number };
+    threshold: { graceSeconds: number; normalSeconds: number };
+    rate_of_change: { graceSeconds: number; normalSeconds: number };
     drift: { graceSeconds: number; windowSeconds: number; sustainSeconds: number };
     dropout: { graceSeconds: number; missingSeconds: number };
     flatline: { graceSeconds: number; unchangedSeconds: number };
