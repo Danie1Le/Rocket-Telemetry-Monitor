@@ -10,6 +10,12 @@ from jsonschema import ValidationError
 from processor.contracts import load_sensors, validator
 
 TTL_SECONDS = 24 * 60 * 60
+# How far this clock may run behind ingest's before a batch ingest accepted is refused as
+# a future one. skew.futureSeconds plus this must stay under reorderWaitSeconds minus the
+# queue's 30 s visibility timeout, less about 2 s to redeliver. A future batch starts its
+# wait in the reorder buffer early, and past that the wait could end for another missing
+# second before its redelivery arrives (ADR 0001).
+CLOCK_MARGIN_SECONDS = 5
 
 
 @cache
@@ -42,7 +48,7 @@ def to_items(message: dict, now: int) -> list[dict]:
     if not isinstance(second, int):  # to JSON Schema 5.0 is an integer too
         raise ValidationError(f"second {second} is not written as an integer")
     # Such a batch in the reorder buffer would take the drain past real seconds (ADR 0001).
-    if second > now + config["skew"]["futureSeconds"]:
+    if second > now + config["skew"]["futureSeconds"] + CLOCK_MARGIN_SECONDS:
         raise ValidationError(f"second {second} is in the future, now is {now}")
     for sensor_id, readings in message["readings"].items():
         if sensor_id.split(".", 1)[1] not in sensor_types:

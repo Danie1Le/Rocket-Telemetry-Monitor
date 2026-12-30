@@ -474,30 +474,67 @@ def test_a_batch_of_a_bad_flight_id_stays_buffered_until_the_dlq_has_it(fake):
     assert valkey.data == {}
 
 
-def test_a_future_batch_is_dead_lettered_and_later_batches_still_alert(
-    fake, monkeypatch, caplog
-):
-    valkey, _ = fake
-    puts, published, clock = [], [], SimpleNamespace(now=SECOND)
+@pytest.fixture
+def deliver_at(fake, monkeypatch):
+    """Handle a message and drain with the processor's clock at second n of the flight.
+    `calls`, `puts` and `published` hold the SQS calls, stored items and opened alerts."""
+    sqs, clock = FakeSqs(), SimpleNamespace(now=0)
+    puts, published = [], []
     table = SimpleNamespace(put_item=lambda Item, **kwargs: puts.append(Item))
     monkeypatch.setattr(proc.readings, "_table", lambda: table)
     monkeypatch.setattr(proc.time, "time", lambda: clock.now)
-    sqs = FakeSqs()
 
-    def deliver(message):
+    def deliver(n, message):
+        clock.now = SECOND + n
         proc.handle(sqs, "q", "dlq", sqs_message(message))
         alerts.drain_all(clock.now, published.append, unexpected)
 
+    deliver.calls, deliver.puts, deliver.published = sqs.calls, puts, published
+    return deliver
+
+
+def test_a_batch_just_inside_the_future_limit_alerts_and_shortens_no_other_wait(
+    fake, deliver_at, caplog
+):
+    valkey, _ = fake
+    for n in range(10):
+        deliver_at(n, batch(n))
+    deliver_at(10, batch(17, spike=[17]))  # 7 s ahead
+    assert len(deliver_at.puts) == 11 * len(CONFIG["sensorTypes"])
+    assert deliver_at.calls == ["delete"] * 11  # none sent to the DLQ
+
+    for n in [*range(10, 16), *range(18, 48)]:
+        deliver_at(n, batch(n))
+    deliver_at(48, batch(16))  # redelivered 32 s late: 30 s visibility timeout plus 2
+
+    assert opened(deliver_at.published) == [
+        ("threshold", MS + 17_000),
+        ("rate_of_change", MS + 17_000),
+    ]
+    assert cursor(valkey) == SECOND + 48
+    assert "rules skip" not in caplog.text
+
+
+def test_a_batch_just_outside_the_future_limit_is_dead_lettered(fake, deliver_at):
+    valkey, _ = fake
+    deliver_at(10, batch(18))  # 8 s ahead
+    assert deliver_at.calls == ["send", "delete"]
+    assert deliver_at.puts == [] and valkey.data == {}
+
+
+def test_a_far_future_batch_is_dead_lettered_and_later_batches_still_alert(
+    fake, deliver_at, caplog
+):
+    valkey, _ = fake
+    published = deliver_at.published
     future = batch(0, missing=list(CONFIG["sensorTypes"]))
-    deliver({**future, "second": SECOND + 10**6})
-    assert sqs.calls == ["send", "delete"]
-    assert puts == [] and valkey.data == {}
+    deliver_at(0, {**future, "second": SECOND + 10**6})
+    assert deliver_at.calls == ["send", "delete"]
     assert f"second {SECOND + 10**6} is in the future" in caplog.text
 
     last = WAIT + 5  # long enough for the future batch to have been waited for
     for n in range(last + 1):
-        clock.now = SECOND + n
-        deliver(batch(n, spike=[last]))
+        deliver_at(n, batch(n, spike=[last]))
     assert {openedAt for _, openedAt in opened(published)} == {MS + last * 1000}
     assert cursor(valkey) == SECOND + last + 1
 

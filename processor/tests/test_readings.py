@@ -6,7 +6,7 @@ from botocore.exceptions import ClientError
 from jsonschema import ValidationError
 
 from processor import readings
-from processor.contracts import CONTRACTS_DIR, load_sensors, validator
+from processor.contracts import CONTRACTS_DIR, validator
 
 NOW = 1794233042
 MESSAGE = json.loads((CONTRACTS_DIR / "sqs-message.example.json").read_text())
@@ -65,13 +65,6 @@ def test_offset_outside_the_second_is_rejected(ts):
     bad = {**MESSAGE, "readings": {"engine-1.chamber_temp": [{"ts": ts, "value": 1.0}]}}
     with pytest.raises(ValidationError):
         readings.to_items(bad, NOW)
-
-
-def test_a_batch_further_ahead_than_ingest_allows_is_rejected():
-    ahead = MESSAGE["second"] - load_sensors()["skew"]["futureSeconds"]
-    assert readings.to_items(MESSAGE, ahead)
-    with pytest.raises(ValidationError, match="1794233041 is in the future"):
-        readings.to_items(MESSAGE, ahead - 1)
 
 
 def test_a_second_written_as_a_float_is_rejected():
