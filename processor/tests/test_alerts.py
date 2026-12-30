@@ -474,6 +474,23 @@ def test_a_batch_of_a_bad_flight_id_stays_buffered_until_the_dlq_has_it(fake):
     assert valkey.data == {}
 
 
+def test_a_drainer_that_loses_its_lock_dead_letters_no_batch_twice(fake):
+    valkey, _ = fake
+    batches = [batch(n, flight_id=BAD_DATE) for n in (0, 1, 2)]
+    for message in batches:
+        alerts.buffer(message, 0)
+    dead = []
+
+    def slow_send(message):
+        dead.append(message)
+        if len(dead) == 2:
+            valkey.locks.clear()  # it expires, and another processor takes over
+            valkey.lock(f"drain:{BAD_DATE}:engine-1", 10, False).acquire()
+
+    alerts.drain_all(0, unexpected, slow_send)
+    assert dead == batches[:2]  # the third is left to the new holder
+
+
 @pytest.fixture
 def deliver_at(fake, monkeypatch):
     """Handle a message and drain with the processor's clock at second n of the flight.

@@ -178,6 +178,7 @@ def drain(engine: str, now: int, publish, dead_letter) -> None:
         except ValueError as e:
             log.warning("%s: every batch dead-lettered: %s", engine, e)
             for s, held in valkey.hgetall(key).items():
+                lock.reacquire()  # as below: raises if another drainer took over
                 dead_letter(json.loads(held)["message"])
                 valkey.hdel(key, int(s))  # only once the DLQ has it
             valkey.transaction(partial(_forget, key, engine), key)
