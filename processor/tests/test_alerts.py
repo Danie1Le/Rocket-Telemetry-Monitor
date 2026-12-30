@@ -74,6 +74,12 @@ class FakeValkey:
     def expire(self, key, seconds):
         pass
 
+    def pipeline(self):
+        return self
+
+    def execute(self):
+        pass
+
     def hsetnx(self, key, field, value):
         self.data.setdefault(key, {}).setdefault(str(field).encode(), value)
 
@@ -274,42 +280,85 @@ def test_failed_publish_raises_and_the_retry_sends(sns):
 
 
 class FakeSqs:
+    """`calls` holds the calls in order, `deleted` the receipt handles deleted."""
+
     def __init__(self):
-        self.calls = []
+        self.calls, self.deleted = [], []
 
     def send_message(self, **kwargs):
         self.calls.append("send")
 
-    def delete_message(self, **kwargs):
+    def delete_message_batch(self, QueueUrl, Entries):
         self.calls.append("delete")
+        assert len({e["Id"] for e in Entries}) == len(
+            Entries
+        )  # or SQS refuses them all
+        self.deleted += [e["ReceiptHandle"] for e in Entries]
+        return {}
 
 
-def sqs_message(body) -> dict:
-    return {"MessageId": "1", "ReceiptHandle": "r", "Body": json.dumps(body)}
+def sqs_message(body, receipt="r") -> dict:
+    # One MessageId for all, as copies of one message have.
+    return {"MessageId": "1", "ReceiptHandle": receipt, "Body": json.dumps(body)}
 
 
 def test_handle_stores_buffers_then_deletes(monkeypatch):
     sqs = FakeSqs()
     monkeypatch.setattr(
-        proc.readings, "store", lambda m, now: sqs.calls.append("store")
+        proc.readings, "store", lambda ms: sqs.calls.append("store") or [True]
     )
-    monkeypatch.setattr(alerts, "buffer", lambda m, now: sqs.calls.append("buffer"))
+    monkeypatch.setattr(alerts, "buffer", lambda ms, now: sqs.calls.append("buffer"))
 
-    proc.handle(sqs, "q", "dlq", sqs_message(batch(0)))
+    proc.handle(sqs, "q", "dlq", [sqs_message(batch(0))])
     assert sqs.calls == ["store", "buffer", "delete"]
 
 
-def test_handle_leaves_the_message_when_buffering_fails(monkeypatch):
-    def fail(message, now):
+def test_handle_leaves_only_the_valid_message_when_buffering_fails(monkeypatch, caplog):
+    def fail(messages, now):
         raise ConnectionError("Valkey unreachable")
 
-    monkeypatch.setattr(proc.readings, "store", lambda m, now: None)
+    monkeypatch.setattr(proc.readings, "store", lambda ms: [True])
     monkeypatch.setattr(alerts, "buffer", fail)
     sqs = FakeSqs()
 
-    with pytest.raises(ConnectionError):
-        proc.handle(sqs, "q", "dlq", sqs_message(batch(0)))
-    assert sqs.calls == []
+    messages = [sqs_message(batch(0), "valid"), sqs_message("bad", "bad")]
+    proc.handle(sqs, "q", "dlq", messages)
+    assert sqs.calls == ["send", "delete"]
+    assert sqs.deleted == ["bad"]  # the DLQ has it
+    assert "left for redelivery" in caplog.text
+
+
+def test_handle_leaves_only_the_bad_message_when_the_dlq_send_fails(fake, dynamo):
+    sqs = FakeSqs()
+
+    def fail(**kwargs):
+        raise ConnectionError("DLQ unreachable")
+
+    sqs.send_message = fail
+    messages = [sqs_message("bad", "bad"), sqs_message(batch(0), "valid")]
+    proc.handle(sqs, "q", "dlq", messages)
+    assert sqs.deleted == ["valid"]
+
+
+def test_handle_buffers_nothing_of_a_message_not_fully_stored(monkeypatch):
+    buffered, sqs = [], FakeSqs()
+    monkeypatch.setattr(proc.readings, "store", lambda ms: [False, True, True])
+    monkeypatch.setattr(alerts, "buffer", lambda ms, now: buffered.extend(ms))
+
+    messages = [sqs_message(batch(n), str(n)) for n in (0, 1, 2)]
+    proc.handle(sqs, "q", "dlq", messages)
+    assert buffered == [batch(1), batch(2)]
+    assert sqs.deleted == ["1", "2"]
+
+
+def test_two_copies_of_a_batch_keep_the_first(fake):
+    valkey, _ = fake
+    alerts.buffer([batch(1), batch(1, spike=[1])], 5)
+    alerts.buffer([batch(1, spike=[1])], 6)
+
+    assert [json.loads(b) for b in valkey.data[f"buffer:{ENGINE}"].values()] == [
+        {"at": 5, "message": batch(1)}
+    ]
 
 
 # Reorder buffer: each engine's batches reach the rules in second order.
@@ -324,7 +373,7 @@ def unexpected(message):
 
 def arrive(n, now, published, dead_letter=unexpected, **faults) -> None:
     """Batch n of the flight arrives at `now`: handle buffers it, then poll drains."""
-    alerts.buffer(batch(n, **faults), now)
+    alerts.buffer([batch(n, **faults)], now)
     alerts.drain_all(now, published.append, dead_letter)
 
 
@@ -421,8 +470,8 @@ def test_an_unwritable_alert_does_not_dead_letter_the_batches_after_it(monkeypat
         return {**message, "second": second}
 
     for second in range(5, 9):
-        alerts.buffer(at(second, missing=list(CONFIG["sensorTypes"])), 0)
-    alerts.buffer(at(9), 0)
+        alerts.buffer([at(second, missing=list(CONFIG["sensorTypes"]))], 0)
+    alerts.buffer([at(9)], 0)
     for now in (0, WAIT):
         alerts.drain_all(now, unexpected, unexpected)
 
@@ -438,8 +487,7 @@ def test_an_engine_whose_flight_id_is_no_date_is_dead_lettered_and_forgotten(
 ):
     valkey, _ = fake
     batches = [batch(n, flight_id=BAD_DATE) for n in (0, 1)]
-    for message in batches:
-        alerts.buffer(message, 0)
+    alerts.buffer(batches, 0)
     published, dead = [], []
     alerts.drain_all(0, published.append, dead.append)
 
@@ -457,8 +505,7 @@ def test_an_engine_whose_flight_id_is_no_date_is_dead_lettered_and_forgotten(
 def test_a_batch_of_a_bad_flight_id_stays_buffered_until_the_dlq_has_it(fake):
     valkey, _ = fake
     batches = [batch(n, flight_id=BAD_DATE) for n in (0, 1)]
-    for message in batches:
-        alerts.buffer(message, 0)
+    alerts.buffer(batches, 0)
     dead = []
 
     def second_send_fails(message):
@@ -477,8 +524,7 @@ def test_a_batch_of_a_bad_flight_id_stays_buffered_until_the_dlq_has_it(fake):
 def test_a_drainer_that_loses_its_lock_dead_letters_no_batch_twice(fake):
     valkey, _ = fake
     batches = [batch(n, flight_id=BAD_DATE) for n in (0, 1, 2)]
-    for message in batches:
-        alerts.buffer(message, 0)
+    alerts.buffer(batches, 0)
     dead = []
 
     def slow_send(message):
@@ -492,21 +538,20 @@ def test_a_drainer_that_loses_its_lock_dead_letters_no_batch_twice(fake):
 
 
 @pytest.fixture
-def deliver_at(fake, monkeypatch):
+def deliver_at(fake, dynamo, monkeypatch):
     """Handle a message and drain with the processor's clock at second n of the flight.
-    `calls`, `puts` and `published` hold the SQS calls, stored items and opened alerts."""
+    `calls`, `stored` and `published` hold the SQS calls, stored items and opened alerts."""
     sqs, clock = FakeSqs(), SimpleNamespace(now=0)
-    puts, published = [], []
-    table = SimpleNamespace(put_item=lambda Item, **kwargs: puts.append(Item))
-    monkeypatch.setattr(proc.readings, "_table", lambda: table)
+    published = []
     monkeypatch.setattr(proc.time, "time", lambda: clock.now)
 
     def deliver(n, message):
         clock.now = SECOND + n
-        proc.handle(sqs, "q", "dlq", sqs_message(message))
+        proc.handle(sqs, "q", "dlq", [sqs_message(message)])
         alerts.drain_all(clock.now, published.append, unexpected)
 
-    deliver.calls, deliver.puts, deliver.published = sqs.calls, puts, published
+    deliver.calls, deliver.published = sqs.calls, published
+    deliver.stored = dynamo.items
     return deliver
 
 
@@ -517,7 +562,7 @@ def test_a_batch_just_inside_the_future_limit_alerts_and_shortens_no_other_wait(
     for n in range(10):
         deliver_at(n, batch(n))
     deliver_at(10, batch(17, spike=[17]))  # 7 s ahead
-    assert len(deliver_at.puts) == 11 * len(CONFIG["sensorTypes"])
+    assert len(deliver_at.stored) == 11 * len(CONFIG["sensorTypes"])
     assert deliver_at.calls == ["delete"] * 11  # none sent to the DLQ
 
     for n in [*range(10, 16), *range(18, 48)]:
@@ -536,7 +581,7 @@ def test_a_batch_just_outside_the_future_limit_is_dead_lettered(fake, deliver_at
     valkey, _ = fake
     deliver_at(10, batch(18))  # 8 s ahead
     assert deliver_at.calls == ["send", "delete"]
-    assert deliver_at.puts == [] and valkey.data == {}
+    assert deliver_at.stored == {} and valkey.data == {}
 
 
 def test_a_far_future_batch_is_dead_lettered_and_later_batches_still_alert(
@@ -613,7 +658,7 @@ def test_a_drainer_whose_lock_expired_never_moves_the_cursor_back(fake, monkeypa
         arrive(11, 0, published, spike=[11])  # another processor drains 10 and 11
         return real(message)
 
-    alerts.buffer(batch(10), 0)
+    alerts.buffer([batch(10)], 0)
     monkeypatch.setattr(alerts, "detect", slow)
     alerts.drain(ENGINE, 0, published.append, unexpected)
 
@@ -714,12 +759,12 @@ def test_spike_in_a_batch_redelivered_after_a_crash_still_alerts_once(
     deliver(queues, messages[:10])
     real, buffered = alerts.buffer, []
 
-    def crash_on_first_10(message, now):
-        n = message["second"] - SECOND
-        buffered.append(n)
-        if n == 10 and buffered.count(10) == 1:
+    def crash_on_first_10(messages, now):
+        seconds = [message["second"] - SECOND for message in messages]
+        buffered.extend(seconds)
+        if 10 in seconds and buffered.count(10) == 1:
             raise ConnectionError("killed after store, before buffer")
-        return real(message, now)
+        return real(messages, now)
 
     monkeypatch.setattr(alerts, "buffer", crash_on_first_10)
     deliver(queues, messages[10:11])

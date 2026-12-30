@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Readings item",
-  "description": "One item of the DynamoDB `readings` table: one sensor's readings for one second of a flight. Partition key `flightSensor`, sort key `second`. Written by the processor as a conditional put, so a duplicate delivery changes nothing. `offsets[i]` is the millisecond offset (0-999) from `second` of `values[i]`; the arrays are parallel and in message order. Stored as arrays rather than one item per reading to stay near 1 WCU per item.",
+  "description": "One item of the DynamoDB `readings` table: one sensor's readings for one second of a flight. Partition key `flightSensor`, sort key `second`. Written by the processor with BatchWriteItem, which has no conditions: a duplicate delivery writes the same item again, with a later `ttl`. If a client sends the same flight, engine and second again with different values, the last write is stored, while the rules use the batch that arrived first. `offsets[i]` is the millisecond offset (0-999) from `second` of `values[i]`; the arrays are parallel and in message order. Stored as arrays rather than one item per reading to stay near 1 WCU per item.",
   "type": "object",
   "required": ["flightSensor", "sensorId", "second", "offsets", "values", "unit", "phase", "flightId", "ttl"],
   "additionalProperties": false,

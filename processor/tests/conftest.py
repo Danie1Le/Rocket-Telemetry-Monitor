@@ -1,9 +1,13 @@
+import json
+from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
 
 import boto3
 import pytest
+import redis
 import yaml
+from boto3.dynamodb.types import TypeDeserializer
 from testcontainers.core.container import DockerContainer
 from testcontainers.core.wait_strategies import LogMessageWaitStrategy
 
@@ -28,6 +32,62 @@ def aws_env():
     env.setenv("AWS_SECRET_ACCESS_KEY", "local")
     yield env
     env.undo()
+
+
+class FakeDynamo:
+    """Answers the real client's BatchWriteItem from memory. Like DynamoDB, it refuses the
+    whole call for more than 25 items, a key twice or one item it cannot take.
+
+    A test may replace `refuses(item)`, and `takes(items)`: how many items of this call
+    there is capacity for. The rest are returned as unprocessed, or with none taken the
+    call is throttled."""
+
+    def __init__(self):
+        self.items, self.calls = {}, []
+        self.refuses = lambda item: False
+        self.takes = len
+
+    def answer(self, params, **kwargs):
+        [(table, puts)] = json.loads(params["body"])["RequestItems"].items()
+        items = [
+            {
+                k: TypeDeserializer().deserialize(v)
+                for k, v in p["PutRequest"]["Item"].items()
+            }
+            for p in puts
+        ]
+        keys = [(i["flightSensor"], int(i["second"])) for i in items]
+        self.calls.append(keys)
+        if len(keys) > 25 or len({*keys}) < len(keys) or any(map(self.refuses, items)):
+            return self._error("ValidationException")
+        taken = self.takes(items)
+        if not taken:
+            return self._error("ProvisionedThroughputExceededException")
+        self.items.update(zip(keys[:taken], items[:taken], strict=True))
+        left = {table: puts[taken:]} if taken < len(puts) else {}
+        return SimpleNamespace(status_code=200), {"UnprocessedItems": left}
+
+    @staticmethod
+    def _error(code):
+        error = {"Code": code, "Message": "from FakeDynamo"}
+        return SimpleNamespace(status_code=400), {"Error": error}
+
+
+@pytest.fixture
+def dynamo(monkeypatch):
+    """The `readings` table in memory: no Docker, no network."""
+    fake = FakeDynamo()
+    table = boto3.resource(
+        "dynamodb",
+        region_name="us-east-2",
+        aws_access_key_id="local",
+        aws_secret_access_key="local",
+    ).Table("readings")
+    table.meta.client.meta.events.register(
+        "before-call.dynamodb.BatchWriteItem", fake.answer
+    )
+    monkeypatch.setattr(readings, "_table", lambda: table)
+    return fake
 
 
 def _create_table(name: str, hash_key: tuple, range_key: tuple):
@@ -190,3 +250,32 @@ def queues(_elasticmq, alerts_table, emails):
     yield _elasticmq
     for url in (_elasticmq.url, _elasticmq.dlq):
         _elasticmq.sqs.purge_queue(QueueUrl=url)
+
+
+@pytest.fixture
+def network_calls(queues, table, monkeypatch):
+    """Counts what really leaves the process, by name: every SQS and DynamoDB request as
+    botocore sends it (`sqs.ReceiveMessage`), a retry included, and every packet to Valkey
+    (`valkey`), where a pipeline is one."""
+    calls = Counter()
+
+    def count_request(event_name, **kwargs):
+        calls[event_name.removeprefix("before-send.")] += 1
+
+    clients = [queues.sqs, readings._table().meta.client, alerts._table().meta.client]
+    for client in clients:
+        client.meta.events.register("before-send", count_request)
+
+    alerts._valkey().ping()  # connect first, so the handshake is not counted
+    real_send = redis.connection.AbstractConnection.send_packed_command
+
+    def count_packet(*args, **kwargs):
+        calls["valkey"] += 1
+        return real_send(*args, **kwargs)
+
+    monkeypatch.setattr(
+        redis.connection.AbstractConnection, "send_packed_command", count_packet
+    )
+    yield calls
+    for client in clients:
+        client.meta.events.unregister("before-send", count_request)
