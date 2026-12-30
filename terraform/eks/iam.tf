@@ -136,7 +136,7 @@ data "aws_iam_policy_document" "processor" {
   }
 
   statement {
-    actions   = ["dynamodb:PutItem"]
+    actions   = ["dynamodb:BatchWriteItem"]
     resources = [local.main.readings_table_arn]
   }
 
