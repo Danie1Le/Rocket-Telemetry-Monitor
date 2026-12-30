@@ -32,6 +32,7 @@ The rules run per flight and engine strictly in batch-second order, through a re
 - The future check trusts the processor's clock. If that clock runs more than 5 s behind ingest's, batches that ingest accepted can be dead-lettered.
 - The one-drainer-per-engine guarantee holds only while recording one batch takes less than the 10 s lock TTL. A slower drainer can overlap the next one. The idempotent rules absorb that (a critical email may go out twice), and the cursor never moves back.
 - Valkey now also holds up to `reorderWaitSeconds` of batches per engine while a second is missing.
+- A Valkey at its memory limit refuses writes and evicts nothing. New messages then stay on the queue, and reach the DLQ after 3 receives. The drain stops too, because its lock is a write, until keys expire (24 h) or Valkey is restarted, which loses the rule state.
 
 ## Alternatives considered
 

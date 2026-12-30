@@ -8,7 +8,7 @@ import pytest
 from botocore.exceptions import ClientError
 
 from processor import __main__ as proc
-from processor import readings
+from processor import alerts, readings
 from processor.contracts import CONTRACTS_DIR
 
 MESSAGE = json.loads((CONTRACTS_DIR / "sqs-message.example.json").read_text())
@@ -117,6 +117,39 @@ def test_failed_dlq_send_leaves_the_message_for_the_next_poll(queues, monkeypatc
 
     assert depth(queues, queues.url) == 0
     assert dead_letters(queues) == ["not json"]
+
+
+@pytest.mark.integration
+def test_a_full_valkey_keeps_what_it_holds_and_the_refused_message_stays_queued(
+    queues, table, caplog
+):
+    valkey = alerts._valkey()
+    limits = valkey.config_get("maxmemory*")
+    assert limits["maxmemory"] == str(96 * 2**20)
+    assert limits["maxmemory-policy"] == "noeviction"
+    assert valkey.config_get("save") == {"save": ""}
+    # The example's second is behind a gap, so its batch stays in the buffer.
+    buffer = f"buffer:{MESSAGE['flightId']}:{MESSAGE['engineId']}"
+    first, refused = MESSAGE["second"], MESSAGE["second"] + 1
+    send(queues, MESSAGE)
+    run_loop(queues, until=lambda: depth(queues, queues.url) == 0)
+
+    valkey.config_set("maxmemory", 1)
+    try:
+        send(queues, at_second(refused))
+        proc.poll(queues.sqs, queues.url, queues.dlq, wait_seconds=1)
+        assert depth(queues, queues.url) == 1
+        assert depth(queues, queues.dlq) == 0
+        assert valkey.hkeys(buffer) == [str(first).encode()]
+        assert "left for redelivery" in caplog.text
+        assert "used memory > 'maxmemory'" in caplog.text
+        assert f"draining {buffer.removeprefix('buffer:')} failed" in caplog.text
+    finally:
+        valkey.config_set("maxmemory", limits["maxmemory"])
+
+    run_loop(queues, until=lambda: depth(queues, queues.url) == 0)
+    assert depth(queues, queues.dlq) == 0
+    assert {int(s) for s in valkey.hkeys(buffer)} == {first, refused}
 
 
 @pytest.mark.integration
