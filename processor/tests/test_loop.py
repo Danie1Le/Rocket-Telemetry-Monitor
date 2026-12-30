@@ -8,7 +8,7 @@ import pytest
 from botocore.exceptions import ClientError
 
 from processor import __main__ as proc
-from processor import readings
+from processor import alerts, readings
 from processor.contracts import CONTRACTS_DIR
 
 MESSAGE = json.loads((CONTRACTS_DIR / "sqs-message.example.json").read_text())
@@ -117,6 +117,39 @@ def test_failed_dlq_send_leaves_the_message_for_the_next_poll(queues, monkeypatc
 
     assert depth(queues, queues.url) == 0
     assert dead_letters(queues) == ["not json"]
+
+
+@pytest.mark.integration
+def test_a_full_valkey_keeps_what_it_holds_and_the_refused_message_stays_queued(
+    queues, table, caplog
+):
+    valkey = alerts._valkey()
+    limits = valkey.config_get("maxmemory*")
+    assert limits["maxmemory"] == str(96 * 2**20)
+    assert limits["maxmemory-policy"] == "noeviction"
+    assert valkey.config_get("save") == {"save": ""}
+    # The example's second is behind a gap, so its batch stays in the buffer.
+    buffer = f"buffer:{MESSAGE['flightId']}:{MESSAGE['engineId']}"
+    first, refused = MESSAGE["second"], MESSAGE["second"] + 1
+    send(queues, MESSAGE)
+    run_loop(queues, until=lambda: depth(queues, queues.url) == 0)
+
+    valkey.config_set("maxmemory", 1)
+    try:
+        send(queues, at_second(refused))
+        proc.poll(queues.sqs, queues.url, queues.dlq, wait_seconds=1)
+        assert depth(queues, queues.url) == 1
+        assert depth(queues, queues.dlq) == 0
+        assert valkey.hkeys(buffer) == [str(first).encode()]
+        assert "left for redelivery" in caplog.text
+        assert "used memory > 'maxmemory'" in caplog.text
+        assert f"draining {buffer.removeprefix('buffer:')} failed" in caplog.text
+    finally:
+        valkey.config_set("maxmemory", limits["maxmemory"])
+
+    run_loop(queues, until=lambda: depth(queues, queues.url) == 0)
+    assert depth(queues, queues.dlq) == 0
+    assert {int(s) for s in valkey.hkeys(buffer)} == {first, refused}
 
 
 @pytest.mark.integration
@@ -240,4 +273,53 @@ def test_health_fails_when_the_loop_stops_polling(health, monkeypatch):
     monkeypatch.setattr(
         proc, "last_poll", proc.time.monotonic() - proc.STALE_AFTER_SECONDS
     )
+    assert status(f"{health}/healthz") == 503
+
+
+class BrokenSqs:
+    """Every receive fails; `then` runs on the last of `failures` of them."""
+
+    def __init__(self, failures, then):
+        self.receives, self.failures, self.then = 0, failures, then
+
+    def receive_message(self, **kwargs):
+        self.receives += 1
+        if self.receives == self.failures:
+            self.then()
+        raise ConnectionError("SQS unreachable")
+
+
+def test_a_failed_receive_is_logged_and_retried_after_a_wait(monkeypatch, caplog):
+    monkeypatch.setattr(proc, "RETRY_SECONDS", 0.05)
+    stop = threading.Event()
+    sqs = BrokenSqs(3, then=stop.set)
+    started = proc.time.monotonic()
+
+    proc.run(sqs, "q", "dlq", stop)
+
+    assert sqs.receives == 3
+    assert proc.time.monotonic() - started >= 0.09  # two waits; stop cut the third
+    assert [r.exc_info[0] for r in caplog.records] == [ConnectionError] * 3
+
+
+def test_shutdown_does_not_sit_out_the_retry_wait(monkeypatch):
+    monkeypatch.setattr(proc, "RETRY_SECONDS", 30)
+    stop = threading.Event()
+    sqs = BrokenSqs(1, then=threading.Timer(0.1, stop.set).start)
+    started = proc.time.monotonic()
+
+    proc.run(sqs, "q", "dlq", stop)
+
+    assert sqs.receives == 1
+    assert proc.time.monotonic() - started < 5
+
+
+def test_health_fails_while_every_receive_fails(health, monkeypatch):
+    monkeypatch.setattr(proc, "RETRY_SECONDS", 0)
+    stale = proc.time.monotonic() - proc.STALE_AFTER_SECONDS
+    monkeypatch.setattr(proc, "last_poll", stale)
+    stop = threading.Event()
+
+    proc.run(BrokenSqs(2, then=stop.set), "q", "dlq", stop)
+
     assert status(f"{health}/healthz") == 503

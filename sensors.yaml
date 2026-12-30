@@ -31,8 +31,10 @@ idleSecondsBetweenFlights: 10
 # and rate grace must cover the longest rampSeconds (5); drift grace also covers
 # one full window so the rolling mean holds no ramp readings.
 rules:
-  threshold: { graceSeconds: 5 }        # value outside [min, max]
-  rate_of_change: { graceSeconds: 5 }   # |delta| / dt between consecutive readings > maxRatePerSec
+  # normalSeconds: an open alert closes only once every reading has been normal for this
+  # long, so a value hovering at its limit is one alert, not many.
+  threshold: { graceSeconds: 5, normalSeconds: 1 }       # value outside [min, max]
+  rate_of_change: { graceSeconds: 5, normalSeconds: 1 }  # |delta| / dt between consecutive readings > maxRatePerSec
   drift:                                # |rolling mean - nominal| > driftTolerance for sustainSeconds
     graceSeconds: 15
     windowSeconds: 10

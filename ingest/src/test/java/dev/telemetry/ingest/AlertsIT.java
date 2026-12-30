@@ -158,6 +158,6 @@ class AlertsIT {
 
   @Test
   void unknownFlightIsEmpty() throws Exception {
-    assertEquals(0, get("flightId=nope").size());
+    assertEquals(0, get("flightId=20261109T160000Z-bbbb").size());
   }
 }
