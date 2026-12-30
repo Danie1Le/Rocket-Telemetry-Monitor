@@ -8,11 +8,11 @@ resource "aws_dynamodb_table" "readings" {
   billing_mode   = var.dynamodb_billing_mode
   read_capacity  = local.provisioned ? 20 : null
   write_capacity = local.provisioned ? 20 : null
-  hash_key       = "sensorId"
+  hash_key       = "flightSensor"
   range_key      = "second"
 
   attribute {
-    name = "sensorId"
+    name = "flightSensor"
     type = "S"
   }
 

@@ -23,6 +23,6 @@ create_table() {
   echo "table $1 created"
 }
 
-create_table readings sensorId S second N 20 20
+create_table readings flightSensor S second N 20 20
 create_table alerts flightId S alertKey S 5 5
 $sns create-topic --name alerts >/dev/null; echo "topic alerts ok"

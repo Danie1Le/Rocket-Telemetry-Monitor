@@ -22,6 +22,7 @@ def test_message_maps_to_one_item_per_sensor():
 
     assert items == [
         {
+            "flightSensor": "20261109T140300Z-7f3a#engine-1.chamber_temp",
             "sensorId": "engine-1.chamber_temp",
             "second": 1794233041,
             "offsets": [0, 100],
@@ -32,6 +33,7 @@ def test_message_maps_to_one_item_per_sensor():
             "ttl": NOW + 86400,
         },
         {
+            "flightSensor": "20261109T140300Z-7f3a#engine-1.tank_pressure",
             "sensorId": "engine-1.tank_pressure",
             "second": 1794233041,
             "offsets": [100],
@@ -64,6 +66,12 @@ def test_unknown_sensor_type_is_rejected():
 def test_offset_outside_the_second_is_rejected(ts):
     bad = {**MESSAGE, "readings": {"engine-1.chamber_temp": [{"ts": ts, "value": 1.0}]}}
     with pytest.raises(ValidationError):
+        readings.to_items(bad, NOW)
+
+
+def test_a_flight_id_too_long_for_the_table_key_is_rejected():
+    bad = {**MESSAGE, "flightId": MESSAGE["flightId"] + "a" * 2048}
+    with pytest.raises(ValidationError, match="too long"):
         readings.to_items(bad, NOW)
 
 
@@ -114,6 +122,31 @@ def test_duplicate_delivery_stores_one_item_per_sensor_second(table):
     assert {i["ttl"] for i in stored} == {NOW + 86400}
     chamber = next(i for i in stored if i["sensorId"] == "engine-1.chamber_temp")
     assert [float(v) for v in chamber["values"]] == [3303.3, 3294.1]
+
+
+@pytest.mark.integration
+def test_two_flights_of_one_engine_are_both_stored_in_full(table):
+    other = {
+        **MESSAGE,
+        "flightId": "20261109T140301Z-9c21",
+        "readings": {
+            "engine-1.chamber_temp": [{"ts": 1794233041050, "value": 3299.5}],
+            "engine-1.tank_pressure": [{"ts": 1794233041150, "value": 341.7}],
+        },
+    }
+    readings.store(MESSAGE, NOW)
+    readings.store(other, NOW)
+
+    stored = {
+        (i["flightId"], i["sensorId"]): [float(v) for v in i["values"]]
+        for i in table.scan()["Items"]
+    }
+    assert stored == {
+        ("20261109T140300Z-7f3a", "engine-1.chamber_temp"): [3303.3, 3294.1],
+        ("20261109T140300Z-7f3a", "engine-1.tank_pressure"): [340.4],
+        ("20261109T140301Z-9c21", "engine-1.chamber_temp"): [3299.5],
+        ("20261109T140301Z-9c21", "engine-1.tank_pressure"): [341.7],
+    }
 
 
 @pytest.mark.integration

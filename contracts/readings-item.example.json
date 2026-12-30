@@ -1,4 +1,5 @@
 {
+  "flightSensor": "20261109T140300Z-7f3a#engine-1.chamber_temp",
   "sensorId": "engine-1.chamber_temp",
   "second": 1794233041,
   "offsets": [0, 100],

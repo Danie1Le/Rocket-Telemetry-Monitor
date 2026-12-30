@@ -11,8 +11,8 @@ import exec from 'k6/execution';
 
 const cfg = JSON.parse(__ENV.SENSORS);
 const PHASE = 'ascent';
-// Engines from 1001 up, so load never collides with the simulator's engine-1.. batches,
-// whose readings share the `readings` table key (sensorId, second).
+// Engines from 1001 up, so load never uses the simulator's engines: alert emails are
+// limited per sensor, whatever the flight, so a shared engine could suppress one.
 const FIRST_ENGINE = 1001;
 // The spiked sensor and its alerts must match EXPECTED["spike"] in scripts/e2e.py.
 const SPIKE_SENSOR = 'chamber_temp';
