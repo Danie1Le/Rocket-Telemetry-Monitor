@@ -2,8 +2,10 @@
 
 The default cluster is the kind cluster from scripts/kind-up.sh.
 
-For each scenario: restart the simulator on it, read the new flight's id from its log, poll
-GET /alerts through the Gateway, and assert the flight raises exactly the expected alerts.
+The scenarios fly at the same time, each in its own simulator pod on its own engine. For each:
+start the pod, read the flight's id from its log, poll GET /alerts through the Gateway, and
+assert the flight raises exactly the expected alerts. The pods are deleted at the end; the
+simulator Deployment keeps flying engine-1 throughout.
 Prints each alert's detection time in seconds after its fault starts: `opened` is the alert's
 openedAt, `appeared` is when GET /alerts first returned it (polled every second, on this
 machine's clock: on Docker Desktop that can run a second or two behind the cluster's).
@@ -56,7 +58,10 @@ SCENARIOS = Path(__file__).resolve().parents[1] / "scenarios"
 # fault ends a late alert is still awaited. The rules alone take up to 13 s (drift: rolling
 # window plus sustain); the rest covers simulator -> ingest -> SQS -> processor -> DynamoDB.
 BOUND = 30
-# (sensorId, rule) of every alert a scenario's flight raises, and nothing else.
+# main()'s first engine: the simulator Deployment flies engine-1.
+FIRST_ENGINE = 2
+# (sensorId, rule) of every alert a scenario's flight raises, and nothing else. Scenarios
+# fault engine-1; a flight on another engine raises the same alerts there.
 EXPECTED = {
     "spike": [
         ("engine-1.chamber_temp", "rate_of_change"),
@@ -150,6 +155,8 @@ def drain(stream) -> None:
         pass
 
 
+# Held while calling alerts_url(): concurrent scenarios share one port-forward.
+forward_lock = threading.Lock()
 forward: subprocess.Popen | None = None
 forward_url = ""
 
@@ -207,17 +214,28 @@ def api_key() -> str:
     return base64.b64decode(key).decode()
 
 
+def scenario_env(scenario: str) -> dict:
+    path = f"/etc/telemetry/scenarios/{scenario}.yaml"
+    return {"name": "SCENARIO", "value": path}
+
+
+def flight_of(pod: str) -> str:
+    """The id of the flight a new simulator pod starts, from its log."""
+    for _ in range(60):
+        if found := re.search(r"flight (\S+) started", kubectl("logs", pod)):
+            return found[1]
+        time.sleep(1)
+    raise AssertionError(f"{pod} started no flight within 60 s")
+
+
 def start_flight(scenario: str) -> str:
     """Restarts the simulator on a scenario and returns the id of the flight it starts."""
     # restartedAt forces a new pod even when SCENARIO is unchanged (a repeated scenario).
     restarted = datetime.now(UTC).isoformat()
-    path = f"/etc/telemetry/scenarios/{scenario}.yaml"
     template = {
         "metadata": {"annotations": {"kubectl.kubernetes.io/restartedAt": restarted}},
         "spec": {
-            "containers": [
-                {"name": "simulator", "env": [{"name": "SCENARIO", "value": path}]}
-            ]
+            "containers": [{"name": "simulator", "env": [scenario_env(scenario)]}]
         },
     }
     patch = json.dumps({"spec": {"template": template}})
@@ -226,31 +244,60 @@ def start_flight(scenario: str) -> str:
     # The old pod may still be terminating, and starting flights: read only the newest pod.
     newest = "--sort-by=.metadata.creationTimestamp"
     pods = kubectl("get", "pods", "-l", "app=simulator", "-o", "name", newest)
-    pod = pods.split()[-1]
-    for _ in range(60):
-        if found := re.search(r"flight (\S+) started", kubectl("logs", pod)):
-            return found[1]
-        time.sleep(1)
-    raise AssertionError(f"{pod} started no flight within 60 s")
+    return flight_of(pods.split()[-1])
+
+
+def pod_name(scenario: str, engine: int) -> str:
+    return f"simulator-e2e-{engine}-{scenario}"
+
+
+def start_pod(scenario: str, engine: int) -> str:
+    """Flies a scenario on one engine in a new pod, made from the simulator Deployment's pod
+    template, and returns the id of the flight it starts."""
+    deployment = json.loads(kubectl("get", "deployment/simulator", "-o", "json"))
+    template = deployment["spec"]["template"]
+    template["spec"]["containers"][0]["env"] += [
+        scenario_env(scenario),
+        {"name": "ENGINE_OFFSET", "value": str(engine - 1)},
+    ]
+    name = pod_name(scenario, engine)
+    pod = {
+        "apiVersion": "v1",
+        "kind": "Pod",
+        "metadata": {
+            "name": name,
+            "labels": template["metadata"]["labels"] | {"e2e": "scenario"},
+        },
+        "spec": template["spec"],
+    }
+    kubectl("create", "-f", "-", input=json.dumps(pod))
+    kubectl("wait", f"pod/{name}", "--for=condition=Ready", "--timeout=5m")
+    return flight_of(f"pod/{name}")
+
+
+def delete_pods() -> None:
+    """Deletes every start_pod() pod. The simulator ignores SIGTERM and has nothing to finish."""
+    kubectl("delete", "pods", "-l", "e2e=scenario", "--grace-period=1")
 
 
 def alerts(flight_id: str) -> list[dict]:
-    request = urllib.request.Request(
-        alerts_url() + flight_id, headers={"X-Api-Key": api_key()}
-    )
+    with forward_lock:
+        url = alerts_url()
+    request = urllib.request.Request(url + flight_id, headers={"X-Api-Key": api_key()})
     with urllib.request.urlopen(request, timeout=5) as response:
         return json.load(response)
 
 
-def run_scenario(scenario: str) -> list[tuple]:
+def run_scenario(scenario: str, engine: int | None = None) -> list[tuple]:
     """Flies one scenario; returns (scenario, sensorId, rule, opened, appeared) per alert.
 
-    Raises AssertionError unless the flight raises exactly EXPECTED[scenario], each within
-    BOUND of its fault's start.
+    It restarts the simulator Deployment on the scenario, or, given an engine, flies it on
+    that engine in a pod of its own, which the caller deletes. Raises AssertionError unless
+    the flight raises exactly EXPECTED[scenario], each within BOUND of its fault's start.
     """
     cfg = load_sensors()
     faults = load_scenario(SCENARIOS / f"{scenario}.yaml", cfg)
-    flight_id = start_flight(scenario)
+    flight_id = start_pod(scenario, engine) if engine else start_flight(scenario)
     stamp = datetime.strptime(flight_id[:16], "%Y%m%dT%H%M%SZ")
     start = stamp.replace(tzinfo=UTC).timestamp()
     fault_start = start + min((f["startSecond"] for f in faults), default=0)
@@ -271,16 +318,20 @@ def run_scenario(scenario: str) -> list[tuple]:
             # scenarios that expect no Alerts would pass.
             if e.code in (401, 403):
                 raise
-            print(f"  GET /alerts failed: {e}", flush=True)
+            print(f"{scenario}: GET /alerts failed: {e}", flush=True)
         except OSError as e:  # a missed poll only delays `appeared`
-            print(f"  GET /alerts failed: {e}", flush=True)
+            print(f"{scenario}: GET /alerts failed: {e}", flush=True)
         time.sleep(1)
     rows = [
         (scenario, sensor, rule, opened / 1000 - fault_start, seen - fault_start)
         for (sensor, rule, opened), seen in sorted(appeared.items())
     ]
     got = sorted((sensor, rule) for _, sensor, rule, _, _ in rows)
-    assert got == sorted(EXPECTED[scenario]), f"{scenario}: alerts {got}"
+    expected = sorted(
+        (sensor.replace("engine-1.", f"engine-{engine or 1}."), rule)
+        for sensor, rule in EXPECTED[scenario]
+    )
+    assert got == expected, f"{scenario}: alerts {got}"
     late = [r for r in rows if r[4] > BOUND]
     assert not late, f"{scenario}: alerts later than {BOUND} s: {late}"
     return rows
@@ -296,27 +347,56 @@ def print_table(rows: list[tuple]) -> None:
         )
 
 
+def report_failure(scenario: str, engine: int, error: BaseException) -> None:
+    """Names a failed scenario, with kubectl's error if it was one and its simulator's log."""
+    output = getattr(error, "stderr", None) or ""
+    try:
+        output += kubectl("logs", f"pod/{pod_name(scenario, engine)}", "--tail=50")
+    except subprocess.CalledProcessError as e:
+        output += e.stderr or ""
+    lines = [f"FAIL {scenario}: {type(error).__name__}: {error}"]
+    lines += [f"{scenario}: | {line}" for line in output.splitlines()]
+    print("\n".join(lines), flush=True)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     add_context_option(parser)
     parser.add_argument("scenarios", nargs="*", choices=list(EXPECTED))
     args = parser.parse_args()
     use_context(args.context)
-    rows, failed = [], []
+    flights = dict(enumerate(args.scenarios or EXPECTED, start=FIRST_ENGINE))
+    passed = {}
+
+    def fly(engine: int, scenario: str) -> None:
+        try:
+            passed[engine] = run_scenario(scenario, engine)
+        except (
+            AssertionError,
+            OSError,
+            subprocess.CalledProcessError,
+            SystemExit,  # gateway() and alerts_url()
+        ) as e:
+            report_failure(scenario, engine, e)
+        else:
+            print(f"PASS {scenario}: {len(passed[engine])} alert(s)", flush=True)
+
+    delete_pods()  # left by a run that was killed
+    # Daemons, so an interrupted run does not wait for the flights to end. Any other
+    # exception is a bug: its traceback names the thread, and the run still fails.
+    threads = [
+        threading.Thread(target=fly, args=flight, name=flight[1], daemon=True)
+        for flight in flights.items()
+    ]
     try:
-        for scenario in args.scenarios or EXPECTED:
-            try:
-                scenario_rows = run_scenario(scenario)
-            except AssertionError as e:
-                print(f"FAIL {e}", flush=True)
-                failed.append(scenario)
-                continue
-            print(f"PASS {scenario}: {len(scenario_rows)} alert(s)", flush=True)
-            rows += scenario_rows
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
     finally:
-        kubectl("set", "env", "deployment/simulator", "SCENARIO-")
-    print_table(rows)
-    return 1 if failed else 0
+        delete_pods()
+    print_table([row for engine in sorted(passed) for row in passed[engine]])
+    return 0 if len(passed) == len(flights) else 1
 
 
 if __name__ == "__main__":
