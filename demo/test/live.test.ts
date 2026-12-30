@@ -51,11 +51,14 @@ describe("a live Flight", () => {
     at(live, 50.999);
     expect(live.alerts.every((a) => a.closedAt === undefined)).toBe(true);
     at(live, 51);
-    // The fall back at 50.0 s is itself too fast, so rate_of_change closes on the next reading.
+    // The fall back at 50.0 s is itself too fast, so rate_of_change is normal from the next reading,
+    // and has been for a second (normalSeconds) only one Batch later.
     expect(summary(live)).toEqual([
       ["threshold", "engine-1.chamber_temp", 48, 50],
-      ["rate_of_change", "engine-1.chamber_temp", 48, 50.1],
+      ["rate_of_change", "engine-1.chamber_temp", 48, null],
     ]);
+    at(live, 52);
+    expect(summary(live)[1]).toEqual(["rate_of_change", "engine-1.chamber_temp", 48, 50.1]);
   });
 
   it("opens the tank_pressure dropout Alert 3 s into the dropout at ascent +18 s, and closes it when the sensor returns", () => {
