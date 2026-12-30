@@ -4,6 +4,8 @@ kind: Deployment
 metadata:
   name: valkey
 spec:
+  # Never two at once: each has its own memory, so rule state would split between them.
+  strategy: { type: Recreate }
   selector:
     matchLabels: { app: valkey }
   template:
@@ -16,6 +18,10 @@ spec:
         - name: valkey
           image: valkey/valkey:8.0.2
           imagePullPolicy: IfNotPresent
+          # Below the memory limit, so a full Valkey refuses writes (the processor's messages stay
+          # on the queue) instead of being killed with all rule state. No snapshots: the fork that
+          # writes one can double the memory, and nothing keeps the file when the container dies.
+          args: [--maxmemory, 96mb, --maxmemory-policy, noeviction, --save, ""]
           securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: [ALL] } }
           ports:
             - { name: valkey, containerPort: 6379 }

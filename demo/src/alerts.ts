@@ -31,13 +31,36 @@ export function applyEvents(alerts: Alert[], events: AlertEvent[]): Alert[] {
 }
 
 /**
- * The Alert list's detail line. A dropout has no peak (`peakValue` null), so its own `detail`
- * stands in for one; times are flight time from `flightStartMs`.
+ * The Alert list's two lines: why the Rule fired, in its own words (`detail`), then the peak and
+ * times. A dropout has no peak (`peakValue` null); times are flight time from `flightStartMs`.
  */
-export function alertSummary(a: Alert, flightStartMs: number, unit: string): string {
-  const what = a.peakValue === null ? a.detail : `peak ${fourDigits.format(a.peakValue)} ${unit}`;
+export function alertLines(a: Alert, flightStartMs: number, unit: string): [why: string, record: string] {
+  const peak = a.peakValue === null ? "" : `peak ${fourDigits.format(a.peakValue)} ${unit} · `;
   const closed = a.closedAt === undefined ? "" : ` · closed ${tPlus(a.closedAt - flightStartMs)}`;
-  return `${what} · opened ${tPlus(a.openedAt - flightStartMs)}${closed}, in your browser`;
+  return [a.detail, `${peak}opened ${tPlus(a.openedAt - flightStartMs)}${closed}, in your browser`];
+}
+
+/** The phone's one line under the Fault buttons: the last Alert to open, naming its sensor as those buttons do, and its state. */
+export function latestLine(alerts: Alert[]): string {
+  const a = alerts.at(-1);
+  if (!a) return "No Alerts yet.";
+  return `Latest Alert: ${a.rule} on ${a.sensorId.split(".")[1]}, ${a.closedAt === undefined ? "open" : "closed"}`;
+}
+
+/**
+ * The Flight's Alerts for the end panel, in opening order. Those of one Rule on one sensor share a
+ * row (its first Alert) that gives each opening time, so the panel stays short however many there are.
+ */
+export function raised(alerts: Alert[], flightStartMs: number): { alert: Alert; times: string }[] {
+  const rows = new Map<string, { alert: Alert; times: string }>();
+  for (const alert of alerts) {
+    const key = `${alert.sensorId}#${alert.rule}`;
+    const time = tPlus(alert.openedAt - flightStartMs);
+    const row = rows.get(key);
+    if (row) row.times += `, ${time}`;
+    else rows.set(key, { alert, times: time });
+  }
+  return [...rows.values()];
 }
 
 /**

@@ -4,7 +4,8 @@
 For each scenario, the real simulator makes one Flight's Batches with a fixed seed, and the
 processor's real `alerts.record` runs them in order. Only Valkey and the DynamoDB write are
 replaced, by in-memory stand-ins, so phase starts, rule state, pending events and the Rules
-themselves are the processor's own code. Writes <out>/<scenario>.json with each Batch as the
+themselves are the processor's own code. One more Flight, `hover`, has a sensor crossing its
+limit back and forth, which no scenario does. Writes <out>/<scenario>.json with each Batch as the
 processor sees it (ingest's view: valid readings, plus rejectedCounts) and every Alert event
 (open, peak, close) in order.
 
@@ -19,6 +20,7 @@ Run with `npm run golden` in demo/.
 import json
 import random
 import sys
+from functools import partial
 from pathlib import Path
 
 from processor import alerts
@@ -29,6 +31,10 @@ from simulator.flight import check_config, flight_seconds, make_batch, start_fli
 SCENARIOS = Path(__file__).resolve().parents[1] / "scenarios"
 START = 1_796_025_304  # 2026-11-30T07:55:04Z, the Demo tests' Flight start
 SEED = 1
+# When chamber_temp hovers at its max in the `hover` golden, in seconds from the Flight's start:
+# mid-ascent, then until half a second before ascent ends and before the Flight does, so an Alert
+# is waiting to close at each.
+HOVERS = [(60, 70), (155, 159.5), (175, 179.5)]
 
 
 class Valkey:
@@ -78,8 +84,21 @@ def message(batch: dict, rejected: dict) -> dict:
     return {**batch, "readings": readings, "rejectedCounts": rejected}
 
 
-def fly(cfg: dict, faults: list[dict]) -> dict:
-    """One seeded Flight with `faults`, through the processor in second order: its golden."""
+def hover(cfg: dict, batch: dict, rng: random.Random) -> dict:
+    """The Batch with chamber_temp moved to within 2x noise of its max during HOVERS."""
+    lim = cfg["sensorTypes"]["chamber_temp"]["phases"][batch["phase"]]
+    for r in batch["readings"]:
+        at = r["ts"] / 1000 - START
+        if r["sensorId"].endswith(".chamber_temp") and any(
+            start <= at < end for start, end in HOVERS
+        ):
+            r["value"] = lim["max"] + rng.uniform(-2, 2) * lim["noise"]
+    return batch
+
+
+def fly(cfg: dict, faults: list[dict], change=lambda batch: batch) -> dict:
+    """One seeded Flight with `faults`, each Batch then put through `change`, through the
+    processor in second order: its golden."""
     flight = start_flight(START, random.Random(SEED))
     valkey, events, batches = Valkey(), [], []
     alerts._valkey = lambda: valkey
@@ -90,7 +109,7 @@ def fly(cfg: dict, faults: list[dict]) -> dict:
     )
     for second in range(START, START + flight_seconds(cfg)):
         for engine in range(1, cfg["engineCount"] + 1):
-            made = make_batch(cfg, flight, engine, second)
+            made = change(make_batch(cfg, flight, engine, second))
             batch, rejected = ingest(cfg, apply_faults(cfg, faults, flight, made))
             alerts.record(message(batch, rejected))
             batches.append({"batch": batch, "rejectedCounts": rejected})
@@ -102,10 +121,14 @@ def main() -> None:
     out.mkdir(parents=True, exist_ok=True)
     cfg = load_sensors()
     check_config(cfg)
-    for path in sorted(SCENARIOS.glob("*.yaml")):
-        golden = fly(cfg, load_scenario(path, cfg))
-        (out / f"{path.stem}.json").write_text(json.dumps(golden))
-        print(f"{path.stem}: {len(golden['events'])} Alert events")
+    goldens = {
+        path.stem: fly(cfg, load_scenario(path, cfg))
+        for path in sorted(SCENARIOS.glob("*.yaml"))
+    }
+    goldens["hover"] = fly(cfg, [], partial(hover, cfg, rng=random.Random(SEED)))
+    for name, golden in goldens.items():
+        (out / f"{name}.json").write_text(json.dumps(golden))
+        print(f"{name}: {len(golden['events'])} Alert events")
 
 
 if __name__ == "__main__":

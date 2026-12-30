@@ -21,6 +21,7 @@ from functools import cache, partial
 import boto3
 import redis
 from botocore.exceptions import ClientError
+from jsonschema import ValidationError
 from redis.exceptions import LockNotOwnedError
 
 from processor import rules
@@ -125,10 +126,16 @@ def record(message: dict, publish=lambda event: None) -> None:
     Email is at-least-once: an open event stays pending until it is written and
     published, so a failure in between publishes it again on the redelivery, even when
     its alert item already exists. A redelivery after success publishes nothing.
+    An event that breaks the alert contract never will be written, so it is dropped:
+    left pending, it would fail every later batch of its engine.
     """
     for key, events in detect(message).items():
         for event in events:
-            _write(event)
+            try:
+                _write(event)
+            except ValidationError as e:
+                log.error("alert event dropped: %s: %s", e.message, event)
+                continue
             if event["event"] == "open":
                 publish(event)
         _update(key, partial(_written, events))
@@ -154,8 +161,10 @@ def drain(engine: str, now: int, publish, dead_letter) -> None:
     Stops at a missing second until the earliest later batch has been buffered for
     reorderWaitSeconds, then skips it: the rules see it as absent, like a batch never
     sent. A batch whose recording still fails after that wait is dead-lettered and
-    skipped the same way. A batch before the next expected second is dropped. Only one
-    processor drains an engine at a time; the others return at once.
+    skipped the same way. A batch before the next expected second is dropped. With no
+    start to count from (a flightId that is not a real date), every batch is
+    dead-lettered. Only one processor drains an engine at a time; the others return at
+    once.
     """
     valkey = _valkey()
     lock = valkey.lock(f"drain:{engine}", timeout=DRAIN_LOCK_SECONDS, blocking=False)
@@ -164,7 +173,16 @@ def drain(engine: str, now: int, publish, dead_letter) -> None:
     try:
         wait = load_sensors()["reorderWaitSeconds"]
         key, cursor = f"buffer:{engine}", f"cursor:{engine}"
-        second = int(valkey.get(cursor) or _flight_start(engine))
+        try:
+            second = int(valkey.get(cursor) or _flight_start(engine))
+        except ValueError as e:
+            log.warning("%s: every batch dead-lettered: %s", engine, e)
+            for s, held in valkey.hgetall(key).items():
+                lock.reacquire()  # as below: raises if another drainer took over
+                dead_letter(json.loads(held)["message"])
+                valkey.hdel(key, int(s))  # only once the DLQ has it
+            valkey.transaction(partial(_forget, key, engine), key)
+            return
         while True:
             batches = {int(s): json.loads(b) for s, b in valkey.hgetall(key).items()}
             if done := [s for s in batches if s < second]:

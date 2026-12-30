@@ -12,6 +12,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Arrays;
+import java.util.List;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -108,6 +111,23 @@ class ReadingsControllerTest {
   }
 
   @Test
+  void valuesDynamoDbCannotStoreAreDroppedAndTheOthersSent() throws Exception {
+    var values = new String[] {"1e200", "1e-200", "1" + "0".repeat(38), "0", "9".repeat(38)};
+    var readings =
+        Arrays.stream(values)
+            .map(v -> VALID.replace("341.2", v).replaceAll("[\\[\\]]", ""))
+            .collect(Collectors.joining(",", "[", "]"));
+    send(batch("1", "", readings))
+        .andExpect(status().isAccepted())
+        .andExpect(jsonPath("$.accepted").value(2))
+        .andExpect(jsonPath("$.rejected").value(3));
+    var kept = ContractTest.JSON.readTree(sentBody()).at("/readings/engine-1.tank_pressure");
+    assertEquals(
+        List.of("0", "9".repeat(38)),
+        kept.valueStream().map(r -> r.get("value").toString()).toList());
+  }
+
+  @Test
   void corruptOnlyBatchStillSendsSoSensorIsPresent() throws Exception {
     send(batch("1", "", CORRUPT_ONLY)).andExpect(status().isAccepted());
     var body = sentBody();
@@ -138,6 +158,30 @@ class ReadingsControllerTest {
   void invalidBatchSendsNothing() throws Exception {
     send(batch("2", "", VALID)).andExpect(status().isBadRequest());
     verifyNoInteractions(sqs);
+  }
+
+  @Test
+  void futureBatchIs400AndSendsNothing() throws Exception {
+    // The clock is at 1794233040.5 and skew.futureSeconds is 2.
+    send(batch("1", "", "[]").replace("1794233040", "1794233043"))
+        .andExpect(status().isBadRequest());
+    verifyNoInteractions(sqs);
+  }
+
+  @Test
+  void staleBatchIsStillSentWithItsReadingsCountedAsCorrupt() throws Exception {
+    // A minute late, as on a slow network. Refusing it would leave a gap, which holds the engine's
+    // Rules for up to reorderWaitSeconds (ADR 0001).
+    var late = batch("1", "", VALID).replace("1794233040", "1794232980");
+    send(late)
+        .andExpect(status().isAccepted())
+        .andExpect(jsonPath("$.accepted").value(0))
+        .andExpect(jsonPath("$.rejected").value(1));
+    var message = ContractTest.JSON.readTree(sentBody());
+    assertEquals(1794232980L, message.get("second").asLong());
+    assertEquals(0, message.get("readings").size());
+    assertEquals(1, message.get("rejectedCounts").get("engine-1.tank_pressure").asInt());
+    assertEquals(0, ContractTest.schema("sqs-message.schema.json").validate(message).size());
   }
 
   @Test

@@ -8,6 +8,11 @@ with ingest, the processor, the simulator and KEDA still on the kind cluster. [S
 The EKS rows are from one run of the whole stack on EKS in us-east-2
 ([docs/runbook-eks.md](docs/runbook-eks.md)), with k6 in the cluster. [See the EKS note](#eks-note).
 
+Every run here predates the one-second wait before a threshold or rate_of_change alert closes
+(`normalSeconds` in `sensors.yaml`). Nothing was re-run. No number here depends on when an alert
+closes: detection uses `openedAt` and the alert's first appearance, chaos counts alerts, and each
+spike stays far past its limits until it ends, so it is one alert per rule with or without the wait.
+
 ## Metrics
 
 | Metric | Value | Environment | Date | Commit | Config | Hardware | Raw output |

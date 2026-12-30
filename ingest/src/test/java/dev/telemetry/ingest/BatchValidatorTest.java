@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.math.BigInteger;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
@@ -16,6 +17,7 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
 class BatchValidatorTest {
@@ -120,12 +122,35 @@ class BatchValidatorTest {
 
   @Test
   void future() {
-    // skew.futureSeconds is 2: a reading 2 s ahead passes, 3 s ahead does not.
-    var ts = SECOND * 1000 + 100;
-    assertEquals(1, validatorAt(ts - 2000).validate(batch(List.of(good(ts)))).accepted());
-    var result = validatorAt(ts - 3000).validate(batch(List.of(good(ts))));
-    assertEquals(1, result.rejected());
-    assertEquals(Map.of(SENSOR, 1), result.message().get("rejectedCounts"));
+    // skew.futureSeconds is 2: a reading 1.95 s ahead passes, one 2.05 s ahead does not.
+    var now = SECOND * 1000 - 1950;
+    assertDropped(validatorAt(now), good(SECOND * 1000 + 100), Map.of(SENSOR, 1));
+  }
+
+  static Batch batchAt(long second) {
+    return new Batch(1, "20261109T140300Z-7f3a", "ascent", "engine-1", second, List.of());
+  }
+
+  static void assertRefused(BatchValidator validator, Batch batch) {
+    var e = assertThrows(ResponseStatusException.class, () -> validator.validate(batch));
+    assertEquals(HttpStatus.BAD_REQUEST, e.getStatusCode());
+  }
+
+  @Test
+  void batchBeyondTheFutureSkewIsRefused() {
+    assertEquals(
+        SECOND,
+        validatorAt(SECOND * 1000 - 2000).validate(batchAt(SECOND)).message().get("second"));
+    assertRefused(validatorAt(SECOND * 1000 - 2001), batchAt(SECOND));
+  }
+
+  @Test
+  void secondBelowTenDigitsIsRefused() {
+    var v = validatorAt(NOW);
+    assertEquals(1_000_000_000L, v.validate(batchAt(1_000_000_000L)).message().get("second"));
+    for (long second : new long[] {999_999_999L, 0, -1, Long.MIN_VALUE}) {
+      assertRefused(v, batchAt(second));
+    }
   }
 
   @Test
@@ -134,6 +159,40 @@ class BatchValidatorTest {
         validatorAt(NOW),
         reading(SENSOR, SECOND * 1000, Double.POSITIVE_INFINITY, "kPa"),
         Map.of(SENSOR, 1));
+  }
+
+  @Test
+  void valueDynamoDbCannotStoreIsCorrupt() {
+    for (Number value :
+        new Number[] {
+          1e126,
+          -1e126,
+          1e-131,
+          -1e-131,
+          Double.MIN_VALUE,
+          Double.NaN,
+          BigInteger.TEN.pow(38), // 39 digits
+          BigInteger.TEN.pow(38).negate(),
+          BigInteger.TEN.pow(400)
+        }) {
+      assertDropped(
+          validatorAt(NOW), reading(SENSOR, SECOND * 1000, value, "kPa"), Map.of(SENSOR, 1));
+    }
+  }
+
+  @Test
+  void valueAtTheEdgeOfWhatDynamoDbStoresIsKept() {
+    var most = BigInteger.TEN.pow(38).subtract(BigInteger.ONE);
+    for (Number value :
+        new Number[] {
+          0, 0.0, -0.0, 1e-130, -1e-130, 9.99e125, -9.99e125, Long.MIN_VALUE, most, most.negate()
+        }) {
+      var result =
+          validatorAt(NOW).validate(batch(List.of(reading(SENSOR, SECOND * 1000, value, "kPa"))));
+      assertEquals(
+          Map.of(SENSOR, List.of(Map.of("ts", SECOND * 1000, "value", value))),
+          result.message().get("readings"));
+    }
   }
 
   @Test
@@ -163,6 +222,40 @@ class BatchValidatorTest {
     assertEquals(1, result.rejected());
     assertEquals(Map.of(), result.message().get("rejectedCounts"));
     assertEquals(Map.of(), result.message().get("readings"));
+  }
+
+  static Batch batchOf(String flightId) {
+    return new Batch(1, flightId, "ascent", "engine-1", SECOND, List.of());
+  }
+
+  @Test
+  void flightIdThatIsNoRealUtcTimeIsRefused() {
+    var v = validatorAt(NOW);
+    for (var time :
+        new String[] {
+          "20261301T000000Z", // month 13
+          "20260931T000000Z", // 31 September
+          "20260229T000000Z", // no leap year
+          "20261100T000000Z",
+          "20261109T240000Z",
+          "20261109T146000Z",
+          "20261109T140360Z",
+          "00000101T000000Z" // no year 0 in the processor's calendar
+        }) {
+      assertRefused(v, batchOf(time + "-7f3a"));
+    }
+    for (var id : new String[] {"20280229T235959Z-7f3a", "20261109T000000Z-0123456789abcdef"}) {
+      assertEquals(id, v.validate(batchOf(id)).message().get("flightId"));
+    }
+  }
+
+  @Test
+  void flightIdThatBreaksThePatternIsRefused() {
+    var v = validatorAt(NOW);
+    for (var id :
+        new String[] {"", "20261109T140300Z", "20261109T140300Z-7F3A", "20261109T140300Z-7f3a\n"}) {
+      assertRefused(v, batchOf(id));
+    }
   }
 
   @Test

@@ -20,6 +20,11 @@
     </p>
     <header class="masthead">
       <h1>Telemetry Monitor</h1>
+      <nav class="small" aria-label="About this project">
+        <a href="https://github.com/Danie1Le/Rocket-Telemetry-Monitor">Source</a>
+        <a href="https://github.com/Danie1Le/Rocket-Telemetry-Monitor#local-loop-kind">Run it yourself</a>
+        <a href="media/telemetry-monitor-film.mp4">Film (60 s)</a>
+      </nav>
       <p class="mono muted small">Flight <span id="flight-id"></span></p>
     </header>
     <main>
@@ -40,7 +45,18 @@
             aria-label="Flight progress"
             aria-valuemin="0"
           ></div>
+          <p id="guide"></p>
         </div>
+
+        <section id="flight-end" class="panel" aria-labelledby="flight-end-title" hidden>
+          <h3 id="flight-end-title">Flight complete</h3>
+          <p id="raised-count" class="muted small"></p>
+          <ul id="raised" class="alerts"></ul>
+          <div class="row">
+            <button type="button" id="fly-again">Fly again</button>
+            <a href="https://github.com/Danie1Le/Rocket-Telemetry-Monitor">Read the source</a>
+          </div>
+        </section>
 
         <div class="live-grid">
           <div id="charts" class="charts"></div>
@@ -55,6 +71,7 @@
               </div>
               <h3 id="faults-title">Inject a Fault</h3>
               <div id="faults" class="row faults" role="group" aria-labelledby="faults-title"></div>
+              <p id="latest" class="small"></p>
               <p id="status" class="muted small" role="status"></p>
               <p class="muted small">
                 Automatic Faults: <span id="automatic"></span>.
