@@ -6,7 +6,19 @@ import { scenarios, sensors } from "./config";
 import { flightSeconds, phaseAt, phaseStart } from "./flight";
 import { fourDigits, tPlus } from "./format";
 import { guidance } from "./guide";
-import { advance, ASCENT, AUTOMATIC_FAULTS, FAULT_BUTTONS, inject, restart, startLive, type Live } from "./live";
+import { parseLink } from "./link";
+import {
+  advance,
+  ASCENT,
+  AUTOMATIC_FAULTS,
+  FAULT_BUTTONS,
+  inject,
+  LINK_FAULT_START,
+  restart,
+  startLive,
+  type FaultButton,
+  type Live,
+} from "./live";
 import { drawRecorded } from "./panels";
 
 const SEED = "demo";
@@ -74,11 +86,12 @@ const charts = Object.entries(sensors.sensorTypes).map(([sensor, { unit }]) => {
 
 // Controls.
 const speedButtons = document.querySelectorAll<HTMLButtonElement>("[data-speed]");
+function setSpeed(speed: Live["speed"]): void {
+  live.speed = speed;
+  for (const b of speedButtons) b.setAttribute("aria-pressed", String(Number(b.dataset.speed) === speed));
+}
 for (const button of speedButtons) {
-  button.addEventListener("click", () => {
-    live.speed = Number(button.dataset.speed) as Live["speed"];
-    for (const b of speedButtons) b.setAttribute("aria-pressed", String(b === button));
-  });
+  button.addEventListener("click", () => setSpeed(Number(button.dataset.speed) as Live["speed"]));
 }
 
 $("#rate").textContent = String(sensors.rateHz);
@@ -87,15 +100,17 @@ $("#automatic").textContent = AUTOMATIC_FAULTS.map(
 ).join(", ");
 
 const status = $("#status");
+function injectFault(name: FaultButton, at?: number): void {
+  const { sensor, startSecond } = inject(live, name, at);
+  status.textContent = `Injected ${name} on ${sensor} from ${tPlus(startSecond * 1000)}.`;
+}
 const faultButtons = FAULT_BUTTONS.map((name) => {
   const { sensor } = scenarios[name][0];
   const button = document.createElement("button");
   button.type = "button";
   button.innerHTML = `${name[0].toUpperCase()}${name.slice(1)} <small>${sensor}</small>`;
   button.addEventListener("click", () => {
-    if (ended) return;
-    const { startSecond } = inject(live, name);
-    status.textContent = `Injected ${name} on ${sensor} from ${tPlus(startSecond * 1000)}.`;
+    if (!ended) injectFault(name);
   });
   $("#faults").append(button);
   return button;
@@ -244,6 +259,11 @@ function alertHtml(a: Alert): string {
 }
 
 drawRecorded($("#recorded"));
+
+// A link's Fault is for the Flight it opens; a new Flight keeps only the speed.
+const link = parseLink(location.search);
+if (link.speed) setSpeed(link.speed);
+if (link.fault) injectFault(link.fault, LINK_FAULT_START);
 
 let last = 0;
 let nextFrame = 0;
