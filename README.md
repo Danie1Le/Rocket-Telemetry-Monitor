@@ -124,11 +124,13 @@ Docker, `kind`, `kubectl`, [uv](https://docs.astral.sh/uv/) (Python 3.14), and a
 ## Local loop (kind)
 
 ```bash
-scripts/kind-up.sh                                      # cluster, images, emulators; ingest at http://localhost:8080
-uv run --project simulator scripts/e2e.py [scenario ...]  # fly each Scenario (or those named), assert its Alerts
-uv run --project simulator scripts/measure.py <command>   # scale, sustained, detection, chaos; see its docstring
+scripts/kind-up.sh
+uv run --project simulator scripts/e2e.py [scenario ...]
+uv run --project simulator scripts/measure.py <command>
 scripts/kind-down.sh
 ```
+
+`kind-up.sh` creates the cluster, builds the images and starts the emulators, with ingest at http://localhost:8080. `e2e.py` flies every Scenario, or only those you name, and checks their Alerts. `measure.py` takes one of the commands below; its docstring explains them.
 
 | Command | Takes | Success looks like |
 |---|---|---|
@@ -140,7 +142,7 @@ scripts/kind-down.sh
 | `measure.py chaos` | 1 minute of load | `PASS` on the last line |
 | `kind-down.sh` | Under a minute | `kind get clusters` no longer lists `telemetry` |
 
-`sustained`, `scale` and `chaos` also wait for the queue to empty before and after the load, up to 10 minutes each time.
+`sustained`, `scale` and `chaos` also wait for an empty queue and a single processor replica, before and after the load, for up to 10 minutes each time.
 
 `GET /alerts` returns a Flight's Alerts. Both `GET /alerts` and `POST /readings` need the `X-Api-Key` header. `scripts/kind-up.sh` generates the key into the Secret `ingest-api-key`. Only `/actuator/health` (and its `liveness` and `readiness` groups) is open; no other Actuator endpoint is exposed. In the example below, `curl -H @-` reads the header from stdin, which keeps the key off the command line.
 
@@ -165,12 +167,12 @@ A normal Flight raises no Alerts, so the answer is `[]`. To see some, fly the `s
 
 The processor answers its health check on port 8080, so ingest runs on 8090 here. The kind cluster also uses 8080: delete it first.
 
-Ingest needs a key. Its other defaults already point at the emulators. It is up when it logs `Started IngestApplication`:
+Ingest will not start without a key, so this makes one and prints it. The simulator needs the same key. Ingest's other defaults already point at the emulators. It is up when it logs `Started IngestApplication`:
 
 ```bash
 docker compose up -d
-export INGEST_API_KEY=$(od -An -tx1 -N16 /dev/urandom | tr -d ' \n')   # ingest will not start without one
-echo "$INGEST_API_KEY"                                                # the simulator needs the same key
+export INGEST_API_KEY=$(od -An -tx1 -N16 /dev/urandom | tr -d ' \n')
+echo "$INGEST_API_KEY"
 (cd ingest && SERVER_PORT=8090 ./gradlew bootRun)
 ```
 
@@ -209,12 +211,12 @@ Stop each service with Ctrl+C, then run `docker compose down`.
 ```bash
 (cd simulator && uv run pytest)
 (cd processor && uv run pytest -m "not integration")
-(cd processor && uv run pytest -m integration)            # Testcontainers: needs Docker, not docker compose
+(cd processor && uv run pytest -m integration)
 (cd ingest && ./gradlew spotlessCheck test)
-(cd ingest && ./gradlew integrationTest)                  # Testcontainers too
+(cd ingest && ./gradlew integrationTest)
 ```
 
-Each takes about a minute or less on a CI runner. pytest ends with `passed`, Gradle with `BUILD SUCCESSFUL`.
+The two integration suites use Testcontainers: they need Docker, but not `docker compose`. Each command takes about a minute or less on a CI runner. pytest ends with `passed`, Gradle with `BUILD SUCCESSFUL`.
 
 ## CI
 
@@ -223,7 +225,8 @@ Each takes about a minute or less on a CI runner. pytest ends with `passed`, Gra
 ## Limitations
 
 - **A silent engine raises no Alert.** Rules run only when Batches arrive. If an engine stops sending, nothing fires, and an Alert that was open stays open. An Alert still open when its Flight ends stays open too.
-- **A Rule opens and closes an Alert at the same limit.** There is no second, safer limit for closing, so a value that keeps crossing the limit can raise several Alerts.
+- **A lost Batch delays Alerts.** Rules check an engine's Batches in order. If one is lost, the later ones wait up to about 40 seconds for it, and so do their Alerts.
+- **One problem can raise several Alerts.** An Alert closes when the Readings return to normal, so a problem that comes and goes can open a new one.
 - **Few Alerts are emailed.** Only critical ones are (`chamber_temp` and `tank_pressure`), and only when they open, not when they close. After an email, the same Sensor sends no other for 10 minutes, whatever the Rule or Flight. Locally, no email is sent at all.
 - **Stored Readings do not keep Flights apart.** The `readings` table is keyed by Sensor and second, without the Flight. If two Flights of the same engine run at once, each second keeps only the Readings that arrive first. The Rules still check both Flights.
 
