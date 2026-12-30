@@ -3,12 +3,16 @@ kind: Deployment
 metadata:
   name: simulator
 spec:
+  # Never two at once: each flies its own Flight of the same engines.
+  strategy: { type: Recreate }
   selector:
     matchLabels: { app: simulator }
   template:
     metadata:
       labels: { app: simulator }
     spec:
+      # It has nothing to finish and, as PID 1, ignores SIGTERM: the next pod waits for this one.
+      terminationGracePeriodSeconds: 1
       securityContext: { runAsNonRoot: true, seccompProfile: { type: RuntimeDefault } }
       containers:
         - name: simulator

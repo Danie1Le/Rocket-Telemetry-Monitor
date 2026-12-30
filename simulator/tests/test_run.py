@@ -3,6 +3,7 @@ import logging
 import random
 from itertools import pairwise
 from pathlib import Path
+from queue import SimpleQueue
 
 import pytest
 
@@ -47,7 +48,7 @@ class Driver:
             raise ConnectionRefusedError
         self.sent.append(batch)
 
-    def run(self, cfg, seed=1, faults=(), control=None):
+    def run(self, cfg, seed=1, faults=(), control=None, **kwargs):
         with pytest.raises(Stop):
             sim.run(
                 cfg,
@@ -57,6 +58,7 @@ class Driver:
                 self.sleep,
                 faults,
                 control,
+                **kwargs,
             )
         return self.sent
 
@@ -122,6 +124,35 @@ def test_scenario_drives_a_full_flight_and_repeats_each_flight(cfg):
             } == {"engine-1.tank_pressure"}
 
 
+def test_engine_offset_moves_the_engines_and_their_faults(cfg):
+    fault = {
+        "kind": "dropout",
+        "engine": 1,
+        "sensor": "tank_pressure",
+        "startSecond": 0,
+        "durationSeconds": 2,
+    }
+    control = SimpleQueue()
+    driver = Driver(6)
+
+    def send(batch):
+        if batch["second"] == START + 2 and control.empty():
+            control.put(fault)
+        driver.sent.append(batch)
+
+    driver.send = send
+    sent = driver.run(cfg, faults=[fault], control=control, engine_offset=3)
+    assert {b["engineId"] for b in sent} == {"engine-4", "engine-5"}
+    without_pressure = [
+        (b["second"] - START, b["engineId"])
+        for b in sent
+        if f"{b['engineId']}.tank_pressure"
+        not in {r["sensorId"] for r in b["readings"]}
+    ]
+    # The scenario's fault, then the posted one.
+    assert without_pressure == [(s, "engine-4") for s in (0, 1, 3, 4)]
+
+
 def test_none_scenario_changes_nothing(cfg):
     clean = Driver(flight_seconds(cfg)).run(cfg)
     assert (
@@ -152,9 +183,22 @@ def test_main_runs_the_scenario_from_env(monkeypatch):
     monkeypatch.setenv("SCENARIO", str(SCENARIOS / "spike.yaml"))
     monkeypatch.setenv("INGEST_API_KEY", "k")
     monkeypatch.setenv("CONTROL_PORT", "0")
-    monkeypatch.setattr(sim, "run", lambda *a, faults, **kw: seen.update(faults=faults))
+    monkeypatch.setattr(sim, "run", lambda *a, **kw: seen.update(kw))
     sim.main()
     assert [f["kind"] for f in seen["faults"]] == ["spike"]
+    assert seen["engine_offset"] == 0
+    monkeypatch.setenv("ENGINE_OFFSET", "3")
+    sim.main()
+    assert seen["engine_offset"] == 3
+
+
+def test_startup_fails_on_a_negative_engine_offset(monkeypatch):
+    monkeypatch.setenv("INGEST_API_KEY", "k")
+    monkeypatch.setenv("CONTROL_PORT", "0")
+    monkeypatch.setenv("ENGINE_OFFSET", "-1")
+    monkeypatch.setattr(sim, "run", lambda *a, **kw: None)
+    with pytest.raises(ValueError, match="ENGINE_OFFSET must be at least 0"):
+        sim.main()
 
 
 def test_startup_fails_on_bad_config(monkeypatch, cfg):

@@ -10,6 +10,12 @@ from jsonschema import ValidationError
 from processor.contracts import load_sensors, validator
 
 TTL_SECONDS = 24 * 60 * 60
+# How far this clock may run behind ingest's before a batch ingest accepted is refused as
+# a future one. skew.futureSeconds plus this must stay under reorderWaitSeconds minus the
+# queue's 30 s visibility timeout, less about 2 s to redeliver. A future batch starts its
+# wait in the reorder buffer early, and past that the wait could end for another missing
+# second before its redelivery arrives (ADR 0001).
+CLOCK_MARGIN_SECONDS = 5
 
 
 @cache
@@ -22,18 +28,36 @@ def to_dynamo(value):
     return json.loads(json.dumps(value), parse_float=Decimal)
 
 
+def _storable(value) -> bool:
+    # DynamoDB numbers: 0, or 1E-130 to 9.99...E+125 either side of it, in at most 38
+    # digits, which only an int can exceed. False for NaN and infinity.
+    limit = 1e126 if isinstance(value, float) else 10**38
+    return value == 0 or 1e-130 <= abs(value) < limit
+
+
 def to_items(message: dict, now: int) -> list[dict]:
     """One `readings` item per sensor in an SQS message. `now` is epoch seconds.
 
-    Every bad message (schema, unknown sensor type, offset outside the second) raises
-    jsonschema.ValidationError, so the caller needs one `except` to dead-letter it.
+    Every bad message (schema, future second, unknown sensor type, value DynamoDB cannot
+    store, offset outside the second) raises jsonschema.ValidationError, so the caller
+    needs one `except` to dead-letter it.
     """
     validator("sqs-message").validate(message)
-    sensor_types = load_sensors()["sensorTypes"]
-    second = message["second"]
-    for sensor_id in message["readings"]:
+    config = load_sensors()
+    sensor_types, second = config["sensorTypes"], message["second"]
+    if not isinstance(second, int):  # to JSON Schema 5.0 is an integer too
+        raise ValidationError(f"second {second} is not written as an integer")
+    # Such a batch in the reorder buffer would take the drain past real seconds (ADR 0001).
+    if second > now + config["skew"]["futureSeconds"] + CLOCK_MARGIN_SECONDS:
+        raise ValidationError(f"second {second} is in the future, now is {now}")
+    for sensor_id, readings in message["readings"].items():
         if sensor_id.split(".", 1)[1] not in sensor_types:
             raise ValidationError(f"unknown sensor type in {sensor_id!r}")
+        for r in readings:
+            if not _storable(r["value"]):
+                raise ValidationError(
+                    f"{sensor_id} value {r['value']} is one DynamoDB cannot store"
+                )
     items = [
         {
             "sensorId": sensor_id,

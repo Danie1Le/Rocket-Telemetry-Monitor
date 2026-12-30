@@ -125,7 +125,7 @@ Docker, `kind`, `kubectl`, [uv](https://docs.astral.sh/uv/) (Python 3.14), and a
 
 ```bash
 scripts/kind-up.sh                                      # cluster, images, emulators; ingest at http://localhost:8080
-uv run --project simulator scripts/e2e.py [scenario ...]  # fly each Scenario (or those named), assert its Alerts
+uv run --project simulator scripts/e2e.py [scenario ...]  # fly every Scenario (or those named) at once, assert their Alerts
 uv run --project simulator scripts/measure.py <command>   # scale, sustained, detection, chaos; see its docstring
 scripts/kind-down.sh
 ```

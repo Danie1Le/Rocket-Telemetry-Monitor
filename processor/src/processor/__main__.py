@@ -19,6 +19,8 @@ log = logging.getLogger("processor")
 
 # Liveness fails if the loop has not polled for this long; a long poll takes up to 20s.
 STALE_AFTER_SECONDS = 60
+# Between polls while SQS is unreachable.
+RETRY_SECONDS = 5
 last_poll = time.monotonic()
 
 
@@ -64,6 +66,17 @@ def poll(sqs, queue_url: str, dlq_url: str, wait_seconds: int = 20) -> None:
         log.exception("draining buffered batches failed")
 
 
+def run(sqs, queue_url: str, dlq_url: str, stop: threading.Event) -> None:
+    """Poll until `stop` is set, letting the current batch finish. A failed receive is
+    retried after a wait; it leaves `last_poll` alone, so liveness fails if it goes on."""
+    while not stop.is_set():
+        try:
+            poll(sqs, queue_url, dlq_url)
+        except Exception:
+            log.exception("receiving failed, next try in %s s", RETRY_SECONDS)
+            stop.wait(RETRY_SECONDS)
+
+
 class Health(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path != "/healthz":
@@ -87,8 +100,7 @@ def main() -> None:  # pragma: no cover - wiring, run by the Testcontainers test
     threading.Thread(target=server.serve_forever, daemon=True).start()
     sqs = boto3.client("sqs")
     queue_url, dlq_url = os.environ["QUEUE_URL"], os.environ["DLQ_URL"]
-    while not stop.is_set():  # SIGTERM lets the current batch finish
-        poll(sqs, queue_url, dlq_url)
+    run(sqs, queue_url, dlq_url, stop)
 
 
 if __name__ == "__main__":

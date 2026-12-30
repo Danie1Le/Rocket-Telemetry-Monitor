@@ -16,16 +16,19 @@ interface Golden {
 
 const goldens = byFileName(import.meta.glob<Golden>("./golden/*.json", { eager: true, import: "default" }), ".json");
 
+// scripts/golden_alerts.py adds one Flight that is no scenario: a sensor hovering at its limit.
+const names = [...Object.keys(scenarios), "hover"];
+
 describe("golden Alert events", () => {
   it("cover every scenario", () => {
     expect(Object.keys(goldens).sort(), "missing fixtures: run `npm run golden` (needs uv)").toEqual(
-      Object.keys(scenarios).sort(),
+      [...names].sort(),
     );
   });
 
   // A fixture that silently came out empty would let an equally empty port pass. none and corrupt
   // legitimately raise no Alert (corrupt Readings never reach the Rules); every other scenario must open one.
-  it.each(Object.keys(scenarios))("%s: the fixture has Batches, and Alerts when the scenario faults", (name) => {
+  it.each(names)("%s: the fixture has Batches, and Alerts when the scenario faults", (name) => {
     const { batches, events } = goldens[name];
     expect(batches.length).toBeGreaterThan(0);
     const quiet = name === "none" || name === "corrupt";
@@ -34,14 +37,14 @@ describe("golden Alert events", () => {
 
   // Exact equality, no float tolerance: both sides do the same IEEE-754 double operations in the same
   // order, and the port mirrors the two places Python's arithmetic differs from naive JS (sum() and :g).
-  it.each(Object.keys(scenarios))("%s: the TypeScript Rules raise the processor's events", (name) => {
+  it.each(names)("%s: the TypeScript Rules raise the processor's events", (name) => {
     const golden = goldens[name];
     const store = newRuleStore();
     const events = golden.batches.flatMap(({ batch, rejectedCounts }) => detect(sensors, store, batch, rejectedCounts));
     expect(events).toStrictEqual(golden.events);
   });
 
-  it.each(Object.keys(scenarios))("%s: Batches and Alerts satisfy their contracts", (name) => {
+  it.each(names)("%s: Batches and Alerts satisfy their contracts", (name) => {
     const golden = goldens[name];
     for (const { batch } of golden.batches) expectValid("http-batch.schema.json", batch);
     for (const alert of storedAlerts(golden.events)) expectValid("alert.schema.json", alert);
