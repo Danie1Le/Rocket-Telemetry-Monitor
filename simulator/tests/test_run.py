@@ -192,6 +192,15 @@ def test_main_runs_the_scenario_from_env(monkeypatch):
     assert seen["engine_offset"] == 3
 
 
+def test_startup_fails_on_a_negative_engine_offset(monkeypatch):
+    monkeypatch.setenv("INGEST_API_KEY", "k")
+    monkeypatch.setenv("CONTROL_PORT", "0")
+    monkeypatch.setenv("ENGINE_OFFSET", "-1")
+    monkeypatch.setattr(sim, "run", lambda *a, **kw: None)
+    with pytest.raises(ValueError, match="ENGINE_OFFSET must be at least 0"):
+        sim.main()
+
+
 def test_startup_fails_on_bad_config(monkeypatch, cfg):
     cfg["phases"][0]["rampSeconds"] = 1
     monkeypatch.setattr(sim, "load_sensors", lambda: cfg)

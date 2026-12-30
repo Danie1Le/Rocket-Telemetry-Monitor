@@ -87,6 +87,9 @@ def main() -> None:
     key = os.environ["INGEST_API_KEY"]  # ingest rejects every batch without it
     scenario = os.environ.get("SCENARIO")
     faults = load_scenario(Path(scenario), cfg) if scenario else []
+    engine_offset = int(os.environ.get("ENGINE_OFFSET", "0"))
+    if engine_offset < 0:  # ingest would reject every batch: engine numbers start at 1
+        raise ValueError(f"ENGINE_OFFSET must be at least 0, not {engine_offset}")
     _, control = serve(cfg, int(os.environ.get("CONTROL_PORT", "8081")))
     run(
         cfg,
@@ -94,7 +97,7 @@ def main() -> None:
         partial(post, url, key),
         faults=faults,
         control=control,
-        engine_offset=int(os.environ.get("ENGINE_OFFSET", "0")),
+        engine_offset=engine_offset,
     )
 
 
