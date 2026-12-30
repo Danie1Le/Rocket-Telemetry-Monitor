@@ -241,3 +241,52 @@ def test_health_fails_when_the_loop_stops_polling(health, monkeypatch):
         proc, "last_poll", proc.time.monotonic() - proc.STALE_AFTER_SECONDS
     )
     assert status(f"{health}/healthz") == 503
+
+
+class BrokenSqs:
+    """Every receive fails; `then` runs on the last of `failures` of them."""
+
+    def __init__(self, failures, then):
+        self.receives, self.failures, self.then = 0, failures, then
+
+    def receive_message(self, **kwargs):
+        self.receives += 1
+        if self.receives == self.failures:
+            self.then()
+        raise ConnectionError("SQS unreachable")
+
+
+def test_a_failed_receive_is_logged_and_retried_after_a_wait(monkeypatch, caplog):
+    monkeypatch.setattr(proc, "RETRY_SECONDS", 0.05)
+    stop = threading.Event()
+    sqs = BrokenSqs(3, then=stop.set)
+    started = proc.time.monotonic()
+
+    proc.run(sqs, "q", "dlq", stop)
+
+    assert sqs.receives == 3
+    assert proc.time.monotonic() - started >= 0.09  # two waits; stop cut the third
+    assert [r.exc_info[0] for r in caplog.records] == [ConnectionError] * 3
+
+
+def test_shutdown_does_not_sit_out_the_retry_wait(monkeypatch):
+    monkeypatch.setattr(proc, "RETRY_SECONDS", 30)
+    stop = threading.Event()
+    sqs = BrokenSqs(1, then=threading.Timer(0.1, stop.set).start)
+    started = proc.time.monotonic()
+
+    proc.run(sqs, "q", "dlq", stop)
+
+    assert sqs.receives == 1
+    assert proc.time.monotonic() - started < 5
+
+
+def test_health_fails_while_every_receive_fails(health, monkeypatch):
+    monkeypatch.setattr(proc, "RETRY_SECONDS", 0)
+    stale = proc.time.monotonic() - proc.STALE_AFTER_SECONDS
+    monkeypatch.setattr(proc, "last_poll", stale)
+    stop = threading.Event()
+
+    proc.run(BrokenSqs(2, then=stop.set), "q", "dlq", stop)
+
+    assert status(f"{health}/healthz") == 503

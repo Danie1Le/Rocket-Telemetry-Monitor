@@ -15,8 +15,10 @@ The rules run per flight and engine strictly in batch-second order, through a re
 - Readings are still stored at once, idempotently.
 - The processor puts each message's batch into its engine's buffer (a hash of second to batch), then deletes the SQS message. From then on the batch lives only in Valkey, the same durability as the rule state that is already there: losing Valkey loses both.
 - A drain runs the rules on buffered batches in order, from the engine's next expected second. A flight's first expected second is its start, which the `flightId` encodes. The drain stops at a missing second.
+- A batch more than 7 s ahead of the processor's clock (`skew.futureSeconds` in sensors.yaml, which ingest allows, plus 5 s for the two clocks to differ) is dead-lettered before it is stored or buffered. Waiting for the seconds before it would otherwise end with the drain skipping past real time, and every real batch after that would be dropped as too old. A batch within the limit is in the past by the time the wait below is over. The limit cannot go above about 8 s: a future batch starts its wait early, and beyond that the wait could also end for another missing second before its redelivery arrives (`reorderWaitSeconds` minus the 30 s visibility timeout, less about 2 s to redeliver).
+- A flight whose `flightId` is not a real date has no first second. The drain dead-letters its buffered batches and forgets the engine. Their readings stay stored.
 - A missing second is given up once the earliest later batch has been buffered for `reorderWaitSeconds` (sensors.yaml, 40 s: the 30 s visibility timeout plus margin to receive and store the redelivery). The rules then see it as absent, exactly like a batch that was never sent, and draining continues. A batch that arrives after that is stored but dropped from the rules.
-- A drain of every buffered engine runs on every poll-loop iteration, after the received messages are buffered and before the next receive, so a tail behind a gap drains even when no new message arrives (a long poll takes at most 20 s).
+- A drain of every buffered engine runs on every poll-loop iteration whose receive succeeds, after the received messages are buffered and before the next receive, so a tail behind a gap drains even when no new message arrives (a long poll takes at most 20 s). A failed receive is retried after 5 s and skips that iteration's drain, so no second is given up while SQS is unreachable. The first drain after the outage can still give up one whose message has not been received yet.
 - One processor drains an engine at a time, under a Valkey lock with a 10 s TTL renewed before each batch. The others only buffer. The engine's cursor is its next expected second and never moves back. A batch before the cursor is dropped, so a redelivery is never run twice.
 - The `lastTs` skip stays as a safety net. With the buffer it drops nothing in normal operation.
 
@@ -26,6 +28,8 @@ The rules run per flight and engine strictly in batch-second order, through a re
 - After a crash or a lost batch, detection for that engine waits up to `reorderWaitSeconds` (plus up to one 20 s long poll), and up to the 10 s lock TTL if the drainer itself died.
 - A batch that never arrives costs that wait once, then is treated as absent.
 - A batch whose recording still fails once it has been buffered for `reorderWaitSeconds` goes to the DLQ, and the drain treats it as absent and continues.
+- An alert event that breaks the alert contract can never be written, so it is logged and dropped and its batch counts as recorded. Any other failed write or publish keeps the event pending and is retried.
+- The future check trusts the processor's clock. If that clock runs more than 5 s behind ingest's, batches that ingest accepted can be dead-lettered.
 - The one-drainer-per-engine guarantee holds only while recording one batch takes less than the 10 s lock TTL. A slower drainer can overlap the next one. The idempotent rules absorb that (a critical email may go out twice), and the cursor never moves back.
 - Valkey now also holds up to `reorderWaitSeconds` of batches per engine while a second is missing.
 
