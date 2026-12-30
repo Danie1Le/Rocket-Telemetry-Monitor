@@ -145,7 +145,8 @@ public class BatchValidator {
 
   // A future second is refused: in the processor's reorder buffer it would take the drain past
   // real seconds (ADR 0001).
-  // A stale one is not: its sensors would then look absent and raise false dropout Alerts.
+  // A stale one is not: its second would be a gap, which holds the engine's Rules for up to
+  // reorderWaitSeconds.
   private boolean envelopeValid(Batch b, long now) {
     return b != null
         && Integer.valueOf(1).equals(b.schemaVersion())

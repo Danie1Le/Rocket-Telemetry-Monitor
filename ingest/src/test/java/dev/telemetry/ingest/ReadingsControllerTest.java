@@ -170,8 +170,8 @@ class ReadingsControllerTest {
 
   @Test
   void staleBatchIsStillSentWithItsReadingsCountedAsCorrupt() throws Exception {
-    // A minute late, as on a slow network. Refusing it would make its sensors look absent, and
-    // the dropout rule would raise false Alerts.
+    // A minute late, as on a slow network. Refusing it would leave a gap, which holds the engine's
+    // Rules for up to reorderWaitSeconds (ADR 0001).
     var late = batch("1", "", VALID).replace("1794233040", "1794232980");
     send(late)
         .andExpect(status().isAccepted())
