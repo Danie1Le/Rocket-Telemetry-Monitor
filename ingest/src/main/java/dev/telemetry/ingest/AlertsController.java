@@ -33,7 +33,8 @@ class AlertsController {
   @GetMapping("/alerts")
   List<Map<String, Object>> alerts(
       @RequestParam String flightId, @RequestParam(required = false) Long since) {
-    if (flightId.isBlank() || (since != null && (since < 0 || since > MAX_SINCE))) {
+    if (!BatchValidator.isFlightId(flightId)
+        || (since != null && (since < 0 || since > MAX_SINCE))) {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "invalid flightId or since");
     }
     var values = new HashMap<String, AttributeValue>();

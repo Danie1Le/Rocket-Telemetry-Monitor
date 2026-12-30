@@ -119,7 +119,7 @@ def validate_alert(opened, closed):
 
 @pytest.mark.parametrize(("step", "moved"), [(3500, "rose"), (3100, "fell")])
 def test_rate_compares_across_seconds_and_a_step_inside_limits_closes(step, moved):
-    opened, closed = run_rule(rate_of_change, [3300] * 10 + [step] * 10)
+    opened, closed = run_rule(rate_of_change, [3300] * 10 + [step] * 20)
 
     assert opened["openedAt"] == MS + 1000  # first reading of the second second
     assert opened["detail"] == (
@@ -130,13 +130,14 @@ def test_rate_compares_across_seconds_and_a_step_inside_limits_closes(step, move
 
 def test_peak_is_reported_once_per_call_while_open_and_not_with_a_close():
     rising = [3700, 3800, 3900] + [3700] * 7
-    peak_then_close = [4000] + [3300] * 9
+    peak_then_close = [4000] + [3300] * 19
 
     events = run_rule(threshold, [3300] * 10 + rising + peak_then_close)
 
     assert [(e["event"], e["peakValue"]) for e in events] == [
         ("open", 3700),
         ("peak", 3900),
+        ("peak", 4000),
         ("close", 4000),
     ]
     assert events[1] == {
@@ -175,6 +176,188 @@ def test_seconds_at_or_before_the_last_reading_are_skipped(seconds, expected):
         events += new
 
     assert [(e["event"], e["openedAt"], e.get("closedAt")) for e in events] == expected
+
+
+def summary(events):
+    return [(e["event"], e["openedAt"], e.get("closedAt")) for e in events]
+
+
+@pytest.mark.parametrize("rule", [threshold, rate_of_change])
+def test_a_value_hovering_at_its_limit_is_one_alert(rule):
+    # Crosses max 3600 K, too fast each time, and is never normal for a whole second.
+    hover = [3700, 3550, 3550, 3550, 3700, 3550, 3550, 3550, 3550, 3550] * 3
+
+    opened, closed = run_rule(rule, [3300] * 10 + hover + [3550] * 20)
+
+    assert summary([opened, closed]) == [
+        ("open", MS + 1000, None),
+        # Normal from the last crossing on: at 3.5 s, or 3.6 s as the fall is too fast.
+        ("close", MS + 1000, MS + (3500 if rule is threshold else 3600)),
+    ]
+    assert closed["peakValue"] == 3700
+
+
+@pytest.mark.parametrize(("normal_readings", "closes"), [(9, False), (10, True)])
+@pytest.mark.parametrize("rule", [threshold, rate_of_change])
+def test_an_alert_closes_after_ten_normal_readings_in_a_row(
+    rule, normal_readings, closes
+):
+    # rate_of_change's first normal reading is the second one back: the fall is too fast.
+    back = [3300] * (normal_readings + (rule is rate_of_change))
+
+    events = run_rule(rule, [3300] * 10 + [4000] * 10 + back + [4000])
+
+    assert [e["event"] for e in events] == ["open"] + ["close", "open"] * closes
+
+
+def test_the_wait_is_measured_in_reading_time_not_in_readings():
+    """Two normal readings a second apart are enough; ten within half a second are not."""
+
+    def close_of(normal_ts):
+        state, _ = threshold(CONFIG, {}, [{"ts": MS, "value": 4000}], CTX)
+        readings = [{"ts": MS + ts, "value": 3300} for ts in normal_ts]
+        return summary(threshold(CONFIG, state, readings, CTX)[1])
+
+    assert close_of([100, 1100]) == [("close", MS, MS + 100)]
+    assert close_of(range(100, 600, 50)) == []
+
+
+@pytest.mark.parametrize("rate_hz", [1, 3, 7, 10])
+def test_the_wait_is_one_second_of_readings_at_any_rate(rate_hz):
+    config = {**CONFIG, "rateHz": rate_hz}
+    normal_ts = [1000 + j * 1000 // rate_hz for j in range(rate_hz)]
+    readings = [{"ts": MS + ts, "value": 3300} for ts in normal_ts]
+    state, _ = threshold(config, {}, [{"ts": MS, "value": 4000}], CTX)
+
+    state, events = threshold(config, state, readings[:-1], CTX)
+    assert events == []
+    _, events = threshold(config, state, readings[-1:], CTX)
+    assert summary(events) == [("close", MS, MS + 1000)]
+
+
+def run_seconds(rule, seconds):
+    """One call per (n, phase, seconds in phase, values) at 10 Hz from second SECOND + n.
+    State goes through JSON."""
+    state, events = {}, []
+    for n, phase, into, values in seconds:
+        readings = [
+            {"ts": MS + n * 1000 + j * 100, "value": v} for j, v in enumerate(values)
+        ]
+        ctx = Context(FLIGHT_ID, CTX.sensor_id, phase, into, SECOND + n, 0)
+        state, new = rule(CONFIG, json.loads(json.dumps(state)), readings, ctx)
+        events += new
+    return events
+
+
+@pytest.mark.parametrize("deliveries", [1, 2], ids=["once", "redelivered"])
+@pytest.mark.parametrize("rule", [threshold, rate_of_change])
+def test_the_wait_runs_across_batches(rule, deliveries):
+    # Back to normal 0.5 s into the second second; the wait ends in the third.
+    values = [3300] * 10 + [4000] * 5 + [3300] * 15
+    first_normal = 1500 if rule is threshold else 1600
+
+    events = run_rule(rule, values, deliveries=deliveries)
+
+    assert summary(events) == [
+        ("open", MS + 1000, None),
+        ("close", MS + 1000, MS + first_normal),
+    ]
+
+
+def test_a_missing_second_neither_ends_nor_restarts_the_wait():
+    # Normal from 0.5 s, then nothing for 2 s: the next reading, if normal, closes it.
+    def after_the_gap(value):
+        return summary(
+            run_seconds(
+                threshold,
+                [
+                    (0, "ascent", 10, [4000] * 5 + [3300] * 5),
+                    (3, "ascent", 13, [value]),
+                ],
+            )
+        )
+
+    assert after_the_gap(3300) == [("open", MS, None), ("close", MS, MS + 500)]
+    assert after_the_gap(4000) == [("open", MS, None)]
+
+
+@pytest.mark.parametrize("rule", [threshold, rate_of_change])
+def test_a_phase_change_ends_the_wait(rule):
+    """Cutoff's ramp starts far outside its limits: it must neither hold open an alert
+    whose sensor was back to normal nor become its peak."""
+    ramp = [3300 - 90 * i for i in range(30)]
+    events = run_seconds(
+        rule,
+        [
+            (0, "ascent", 118, [3300] * 10),
+            (1, "ascent", 119, [4000] * 5 + [3300] * 5),
+            *(
+                (2 + n, "engine_cutoff", n, ramp[n * 10 : n * 10 + 10])
+                for n in range(3)
+            ),
+        ],
+    )
+
+    assert summary(events) == [
+        ("open", MS + 1000, None),
+        ("close", MS + 1000, MS + (1500 if rule is threshold else 1600)),
+    ]
+    assert events[-1]["peakValue"] == 4000
+
+
+def test_an_alert_still_abnormal_at_a_phase_change_waits_in_the_new_phase():
+    events = run_seconds(
+        threshold,
+        [
+            (0, "pre_launch", 29, [320] * 10),
+            (1, "ignition", 0, [320] * 5 + [2800] * 5),
+            (2, "ignition", 1, [2800] * 5),
+        ],
+    )
+
+    assert summary(events) == [("open", MS, None), ("close", MS, MS + 1500)]
+
+
+def test_an_alert_waiting_when_its_flight_ends_stays_open():
+    # No later batch reaches the rules, and they have no timers.
+    last = [(0, "engine_cutoff", 19, [1000] + [600] * 9)]
+
+    assert summary(run_seconds(threshold, last)) == [("open", MS, None)]
+
+
+def test_normal_readings_do_not_move_the_peak():
+    # 3150 K is inside ascent's limits but further from nominal 3300 K than the peak.
+    values = [3300] * 10 + [3400] + [3390 - 30 * i for i in range(9)] + [3150] * 10
+
+    *_, closed = run_rule(rate_of_change, values)
+
+    assert (closed["event"], closed["peakValue"]) == ("close", 3400)
+
+
+# rules.py as it was before the wait closes on the first normal reading and leaves state
+# fields it does not know in place. During a rollout either version may take a batch.
+
+
+def test_an_alert_opened_by_the_old_version_waits_too():
+    old = {"lastTs": MS, "lastValue": 4000, "lastInGrace": False}
+    old |= {"openedAt": MS, "peakValue": 4000, "nominal": 3300, "pending": []}
+
+    state, events = threshold(CONFIG, old, steady(1, 3300)[:9], CTX)
+    assert events == []
+    _, events = threshold(CONFIG, state, steady(1, 3300)[9:], CTX)
+
+    assert summary(events) == [("close", MS, MS + 1000)]
+
+
+def test_a_wait_the_old_version_interrupted_starts_again():
+    state, _ = threshold(CONFIG, {}, steady(0, 4000)[:1], CTX)
+    state, _ = threshold(CONFIG, state, steady(1, 3300)[:5], CTX)
+    # The old version closed that alert, then opened another at MS + 2000.
+    state |= {"lastTs": MS + 2900, "lastValue": 4000, "openedAt": MS + 2000}
+
+    _, events = threshold(CONFIG, state, steady(3, 3300), CTX)
+
+    assert summary(events) == [("close", MS + 2000, MS + 3000)]
 
 
 def test_peak_is_measured_against_the_opening_phase_nominal():
