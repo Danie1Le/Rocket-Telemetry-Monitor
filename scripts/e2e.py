@@ -58,6 +58,9 @@ SCENARIOS = Path(__file__).resolve().parents[1] / "scenarios"
 # fault ends a late alert is still awaited. The rules alone take up to 13 s (drift: rolling
 # window plus sustain); the rest covers simulator -> ingest -> SQS -> processor -> DynamoDB.
 BOUND = 30
+# Seconds a start_pod() pod may live: a safety net if this script dies before deleting it.
+# Past the 5 min wait for Ready, 1 min for its log and the longest watch (3.5 min).
+POD_SECONDS = 900
 # main()'s first engine: the simulator Deployment flies engine-1.
 FIRST_ENGINE = 2
 # (sensorId, rule) of every alert a scenario's flight raises, and nothing else. Scenarios
@@ -268,7 +271,7 @@ def start_pod(scenario: str, engine: int) -> str:
             "name": name,
             "labels": template["metadata"]["labels"] | {"e2e": "scenario"},
         },
-        "spec": template["spec"],
+        "spec": template["spec"] | {"activeDeadlineSeconds": POD_SECONDS},
     }
     kubectl("create", "-f", "-", input=json.dumps(pod))
     kubectl("wait", f"pod/{name}", "--for=condition=Ready", "--timeout=5m")
@@ -294,6 +297,8 @@ def run_scenario(scenario: str, engine: int | None = None) -> list[tuple]:
     It restarts the simulator Deployment on the scenario, or, given an engine, flies it on
     that engine in a pod of its own, which the caller deletes. Raises AssertionError unless
     the flight raises exactly EXPECTED[scenario], each within BOUND of its fault's start.
+    Given an engine, it also raises it if the flight was not watched past its last fault, or
+    its pod restarted: the scenarios that expect no alerts would otherwise pass.
     """
     cfg = load_sensors()
     faults = load_scenario(SCENARIOS / f"{scenario}.yaml", cfg)
@@ -308,11 +313,12 @@ def run_scenario(scenario: str, engine: int | None = None) -> list[tuple]:
     )
     until = start + last + BOUND
     print(f"{scenario}: flight {flight_id}, {until - time.time():.0f} s", flush=True)
-    appeared = {}
+    appeared, answered = {}, 0.0
     while (now := time.time()) < until:
         try:
             for a in alerts(flight_id):
                 appeared.setdefault((a["sensorId"], a["rule"], a["openedAt"]), now)
+            answered = now
         except urllib.error.HTTPError as e:
             # A wrong key is a setup error, not a missed poll: without this, the
             # scenarios that expect no Alerts would pass.
@@ -322,6 +328,15 @@ def run_scenario(scenario: str, engine: int | None = None) -> list[tuple]:
         except OSError as e:  # a missed poll only delays `appeared`
             print(f"{scenario}: GET /alerts failed: {e}", flush=True)
         time.sleep(1)
+    if engine:
+        assert answered >= start + last, (
+            f"{scenario}: GET /alerts never answered after its last fault or flight ended"
+        )
+        count = "jsonpath={.status.containerStatuses[0].restartCount}"
+        restarts = kubectl("get", f"pod/{pod_name(scenario, engine)}", "-o", count)
+        assert restarts == "0", (
+            f"{scenario}: its simulator restarted {restarts} time(s)"
+        )
     rows = [
         (scenario, sensor, rule, opened / 1000 - fault_start, seen - fault_start)
         for (sensor, rule, opened), seen in sorted(appeared.items())

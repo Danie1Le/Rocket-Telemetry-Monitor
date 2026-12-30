@@ -47,6 +47,7 @@ class Cluster:
     def __init__(self):
         self.calls, self.pods, self.deleted, self.raised = [], {}, [], {}
         self.unready = None  # a scenario whose pod never gets ready
+        self.restarts = 0
 
     def kubectl(self, *args, **kwargs):
         self.calls.append(args)
@@ -59,6 +60,8 @@ class Cluster:
             raise subprocess.CalledProcessError(
                 1, "kubectl", stderr="timed out waiting for the condition"
             )
+        if args[0] == "get" and "restartCount" in args[-1]:
+            return str(self.restarts)
         if args[:2] == ("get", "pods"):
             return "pod/simulator-old\npod/simulator-new\n"
         if args[0] == "logs":
@@ -110,6 +113,8 @@ def test_a_scenario_with_an_engine_flies_in_its_own_pod(cluster):
         "ENGINE_OFFSET": "2",
     }
     assert not any(call[0] == "patch" for call in cluster.calls)
+    # Past the 5 min ready wait, 1 min log wait and longest watch (a 180 s flight plus 30 s).
+    assert pod["spec"]["activeDeadlineSeconds"] > 300 + 60 + 210
 
 
 def test_a_scenario_without_an_engine_restarts_the_deployment(cluster):
@@ -152,6 +157,35 @@ def test_an_alert_that_appears_after_the_bound_fails(cluster, monkeypatch):
     )
     with pytest.raises(AssertionError, match="later than 30 s"):
         e2e.run_scenario("dropout", engine=3)
+
+
+def answer_until(monkeypatch, end):
+    """GET /alerts answers "no alerts" before `end` seconds of flight, then is unreachable."""
+
+    def alerts(_):
+        if e2e.time.time() - START < end:
+            return []
+        raise ConnectionRefusedError
+
+    monkeypatch.setattr(e2e, "alerts", alerts)
+
+
+# corrupt's last fault ends at second 150; none is watched to the end of its flight, 180.
+@pytest.mark.parametrize(("scenario", "last"), [("corrupt", 150), ("none", 180)])
+def test_silence_passes_only_if_alerts_answered_after_the_last_fault(
+    cluster, monkeypatch, scenario, last
+):
+    answer_until(monkeypatch, last + 1)
+    assert e2e.run_scenario(scenario, engine=3) == []
+    answer_until(monkeypatch, last)
+    with pytest.raises(AssertionError, match=f"{scenario}: GET /alerts never answered"):
+        e2e.run_scenario(scenario, engine=3)
+
+
+def test_a_flight_whose_simulator_restarted_fails(cluster):
+    cluster.restarts = 1
+    with pytest.raises(AssertionError, match="none: its simulator restarted 1 time"):
+        e2e.run_scenario("none", engine=3)
 
 
 def run_main(monkeypatch, *args):
