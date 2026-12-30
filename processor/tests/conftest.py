@@ -3,12 +3,15 @@ from types import SimpleNamespace
 
 import boto3
 import pytest
+import yaml
 from testcontainers.core.container import DockerContainer
 from testcontainers.core.wait_strategies import LogMessageWaitStrategy
 
 from processor import alerts, readings
 
-ELASTICMQ_CONF = Path(__file__).resolve().parents[2] / "local" / "elasticmq.conf"
+REPO = Path(__file__).resolve().parents[2]
+ELASTICMQ_CONF = REPO / "local" / "elasticmq.conf"
+VALKEY_MANIFEST = REPO / "k8s" / "base" / "valkey.yaml"
 
 
 def _endpoint(container: DockerContainer, port: int) -> str:
@@ -88,9 +91,12 @@ def _alerts_table(_dynamodb, aws_env):
 
 @pytest.fixture(scope="session")
 def _valkey(aws_env):
-    # Same image as docker-compose.yml.
+    # The image and arguments the cluster runs.
+    deployment = next(yaml.safe_load_all(VALKEY_MANIFEST.read_text()))
+    spec = deployment["spec"]["template"]["spec"]["containers"][0]
     with (
-        DockerContainer("valkey/valkey:8.0.2")
+        DockerContainer(spec["image"])
+        .with_command(spec["args"])
         .with_exposed_ports(6379)
         .waiting_for(LogMessageWaitStrategy("Ready to accept connections")) as container
     ):

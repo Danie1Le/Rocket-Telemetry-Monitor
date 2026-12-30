@@ -223,7 +223,7 @@ def start_flight(scenario: str) -> str:
     patch = json.dumps({"spec": {"template": template}})
     kubectl("patch", "deployment/simulator", "-p", patch)
     kubectl("rollout", "status", "deployment/simulator", "--timeout=5m")
-    # The old pod may still be terminating, and starting flights: read only the newest pod.
+    # An earlier pod may still be listed: read only the newest.
     newest = "--sort-by=.metadata.creationTimestamp"
     pods = kubectl("get", "pods", "-l", "app=simulator", "-o", "name", newest)
     pod = pods.split()[-1]
