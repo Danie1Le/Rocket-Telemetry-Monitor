@@ -280,7 +280,7 @@ button {
   cursor: pointer;
 }
 
-button:hover:not(:disabled) {
+button:hover:not([aria-disabled="true"]) {
   border-color: var(--cyan);
 }
 
@@ -290,7 +290,7 @@ button[aria-pressed="true"] {
   color: var(--cyan);
 }
 
-button:disabled {
+button[aria-disabled="true"] {
   opacity: 0.5;
   cursor: not-allowed;
 }
@@ -360,6 +360,20 @@ button:disabled {
 
 .alerts .open .state {
   color: var(--text);
+}
+
+#flight-end {
+  margin-bottom: 16px;
+}
+
+#flight-end .row {
+  align-items: center;
+  gap: 16px;
+  margin-top: 12px;
+}
+
+#raised {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
 }
 
 /* RECORDED: tinted amber like the banner, so the replayed EKS run never passes for the live one. */

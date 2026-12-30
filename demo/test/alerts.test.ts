@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { alertLines, announcements, applyEvents, latestLine, type Alert } from "../src/alerts";
+import { alertLines, announcements, applyEvents, latestLine, raised, type Alert } from "../src/alerts";
 import { sensors } from "../src/config";
 import { advance, FAULT_BUTTONS, inject, startLive } from "../src/live";
 import type { AlertEvent } from "../src/rules";
@@ -124,6 +124,23 @@ describe("latestLine", () => {
     expect(latestLine([])).toBe("No Alerts yet.");
     expect(latestLine([alert, latest])).toBe("Latest Alert: drift on vibration, open");
     expect(latestLine([alert, { ...latest, closedAt: START + 50_000 }])).toBe("Latest Alert: drift on vibration, closed");
+  });
+});
+
+describe("raised", () => {
+  it("lists every Alert once, those of one Rule on one sensor together with their opening times", () => {
+    const again = { ...alert, openedAt: START + 90_000 };
+    const drift = { ...alert, rule: "drift", sensorId: "engine-1.vibration", openedAt: START + 60_000 } as const;
+    const elsewhere = { ...drift, sensorId: "engine-1.fuel_flow", openedAt: START + 95_000 };
+    expect(raised([alert, drift, again, elsewhere], START)).toEqual([
+      { alert, times: "T+48.0 s, T+90.0 s" },
+      { alert: drift, times: "T+60.0 s" },
+      { alert: elsewhere, times: "T+95.0 s" },
+    ]);
+  });
+
+  it("is empty for a Flight that raised none", () => {
+    expect(raised([], START)).toEqual([]);
   });
 });
 
