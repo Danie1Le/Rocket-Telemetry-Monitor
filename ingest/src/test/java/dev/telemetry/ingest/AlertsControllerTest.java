@@ -28,6 +28,8 @@ import software.amazon.awssdk.services.dynamodb.paginators.QueryIterable;
 @WebMvcTest(AlertsController.class)
 class AlertsControllerTest {
 
+  static final String FLIGHT = "20261109T140300Z-7f3a";
+
   @Autowired MockMvc mvc;
   @MockitoBean DynamoDbClient dynamo;
 
@@ -58,9 +60,17 @@ class AlertsControllerTest {
   }
 
   @Test
+  void malformedFlightIdIs400() throws Exception {
+    for (var id : new String[] {"f1", FLIGHT + "x", "20261309T140300Z-7f3a", "f".repeat(3000)}) {
+      mvc.perform(alerts().param("flightId", id)).andExpect(status().isBadRequest());
+    }
+    verifyNoInteractions(dynamo);
+  }
+
+  @Test
   void badSinceIs400() throws Exception {
     for (var since : new String[] {"abc", "-1", "10000000000000"}) {
-      mvc.perform(alerts().param("flightId", "f1").param("since", since))
+      mvc.perform(alerts().param("flightId", FLIGHT).param("since", since))
           .andExpect(status().isBadRequest());
     }
     verifyNoInteractions(dynamo);
@@ -68,19 +78,19 @@ class AlertsControllerTest {
 
   @Test
   void queriesByFlightOnly() throws Exception {
-    mvc.perform(alerts().param("flightId", "f1"))
+    mvc.perform(alerts().param("flightId", FLIGHT))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$").isEmpty());
     var request = queried();
     assertEquals("alerts", request.tableName());
     assertEquals("flightId = :f", request.keyConditionExpression());
     assertEquals(1, request.expressionAttributeValues().size());
-    assertEquals("f1", request.expressionAttributeValues().get(":f").s());
+    assertEquals(FLIGHT, request.expressionAttributeValues().get(":f").s());
   }
 
   @Test
   void sincePadsToThirteenDigits() throws Exception {
-    mvc.perform(alerts().param("flightId", "f1").param("since", "12345"))
+    mvc.perform(alerts().param("flightId", FLIGHT).param("since", "12345"))
         .andExpect(status().isOk());
     var request = queried();
     assertEquals("flightId = :f AND alertKey >= :since", request.keyConditionExpression());
@@ -95,7 +105,7 @@ class AlertsControllerTest {
         .thenReturn(
             QueryResponse.builder().items(first).lastEvaluatedKey(first).build(),
             QueryResponse.builder().items(second).build());
-    mvc.perform(alerts().param("flightId", "f1"))
+    mvc.perform(alerts().param("flightId", FLIGHT))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.length()").value(2))
         .andExpect(jsonPath("$[0].alertKey").value("0000000000001"))
@@ -105,6 +115,6 @@ class AlertsControllerTest {
   @Test
   void dynamoFailureIs503() throws Exception {
     when(dynamo.query(any(QueryRequest.class))).thenThrow(SdkClientException.create("down"));
-    mvc.perform(alerts().param("flightId", "f1")).andExpect(status().isServiceUnavailable());
+    mvc.perform(alerts().param("flightId", FLIGHT)).andExpect(status().isServiceUnavailable());
   }
 }

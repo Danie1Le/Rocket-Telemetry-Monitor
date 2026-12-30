@@ -11,8 +11,9 @@
     "phase": { "$ref": "common.schema.json#/$defs/phase" },
     "engineId": { "$ref": "common.schema.json#/$defs/engineId" },
     "second": {
-      "description": "Epoch second of the flight that this batch covers.",
-      "$ref": "common.schema.json#/$defs/epochSecond"
+      "description": "Epoch second of the flight that this batch covers. At least ten digits, so an alertKey has its 13-digit millis. Ingest also rejects a batch whose second starts more than skew.futureSeconds ahead of its clock; it accepts a stale one.",
+      "$ref": "common.schema.json#/$defs/epochSecond",
+      "minimum": 1000000000
     },
     "readings": {
       "type": "array",
@@ -21,7 +22,7 @@
   },
   "$defs": {
     "reading": {
-      "description": "One reading. Ingest validates each item of `readings` against this; a failure makes that reading corrupt. Ingest also marks it corrupt unless: ts is within [second*1000, second*1000+999] (so stored offsets from `second` are 0-999); sensorId starts with `<engineId>.`; the sensor type is in sensors.yaml; unit matches that type; and ts is within the stale/future skew of ingest's clock (N/M). Unknown extra fields are ignored, not corrupt.",
+      "description": "One reading. Ingest validates each item of `readings` against this; a failure makes that reading corrupt. Ingest also marks it corrupt unless: ts is within [second*1000, second*1000+999] (so stored offsets from `second` are 0-999); sensorId starts with `<engineId>.`; the sensor type is in sensors.yaml; unit matches that type; value is one DynamoDB can store (0, or a magnitude from 1E-130 to below 1E+126, and at most 38 digits for an integer); and ts is within the stale/future skew of ingest's clock (N/M). Unknown extra fields are ignored, not corrupt.",
       "type": "object",
       "required": ["sensorId", "ts", "value", "unit"],
       "properties": {
