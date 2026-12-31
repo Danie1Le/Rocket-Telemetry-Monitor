@@ -7,9 +7,11 @@ and what it counts. The two AWS rows are from the one-time AWS run in
 with ingest, the processor, the simulator and KEDA still on the kind cluster. [See the AWS note](#aws-note).
 The EKS rows are from one run of the whole stack on EKS in us-east-2
 ([docs/runbook-eks.md](docs/runbook-eks.md)), with k6 in the cluster. [See the EKS note](#eks-note).
+The rows dated 2026-12-31 are the only ones with the processor's calls to SQS, DynamoDB and Valkey
+batched. [See the batching note](#batched-note).
 
-Every run here predates the one-second wait before a threshold or rate_of_change alert closes
-(`normalSeconds` in `sensors.yaml`). Nothing was re-run. No number here depends on when an alert
+Every run before 2026-12-31 predates the one-second wait before a threshold or rate_of_change alert closes
+(`normalSeconds` in `sensors.yaml`). Those runs were not repeated for it. No number here depends on when an alert
 closes: detection uses `openedAt` and the alert's first appearance, chaos counts alerts, and each
 spike stays far past its limits until it ends, so it is one alert per rule with or without the wait.
 
@@ -34,6 +36,10 @@ spike stays far past its limits until it ends, so it is one alert per rule with 
 | <a id="eks-scale"></a>KEDA scale-up and scale-down | Scale-up as `measure.py` counts it: 0.0 s, because the second replica was Ready before the sampled queue passed 100 ([see note](#eks-note)). KEDA's desired count to Ready: one sample (9.3 s for 1 to 2, 8.5 s for 2 to 5). Scale-down, queue drained to one replica: 46.8 s | EKS | 2026-11-30 | ca7b546 | `measure.py --context eks-telemetry scale --steps 5,10,20,40,80 --step-seconds 120` | EKS 1.37, 2 x c7i-flex.large (2 vCPU, 4 GiB), us-east-2; k6 in the cluster | [results/2026-11-30/scale-074103.json](results/2026-11-30/scale-074103.json) |
 | <a id="eks-chaos"></a>Chaos: stored readings and alerts vs expected, pods killed | Pass: 15,005 / 15,005 stored `readings` items (3,001 batches x 5 sensors) and 20 / 20 alerts, none missing or extra; 21 processor pods force-deleted; all 3,001 requests accepted; nothing dead-lettered | EKS | 2026-11-30 | ca7b546 + the `measure.py` change merged with these results ([see note](#eks-note)) | `measure.py --context eks-telemetry chaos --duration 300` (10 batches/s, visibility timeout 5 s, one pod killed every 10 s) | EKS 1.37, 2 x c7i-flex.large (2 vCPU, 4 GiB), us-east-2; k6 in the cluster | [results/2026-11-30/chaos-081036.json](results/2026-11-30/chaos-081036.json) ([k6](results/2026-11-30/chaos-081036-k6.txt)) |
 | <a id="eks-detection"></a>Detection time per fault: median / max (10 runs) | Spike: openedAt 0.0 s / 0.0 s, in GET /alerts 0.4 s / 1.1 s (threshold and rate_of_change). Dropout: 0.0 s / 0.0 s, in GET /alerts 2.3 s / 2.9 s. Stuck (9 of 10 runs, [see note](#eks-note)): 0.0 s / 0.0 s, in GET /alerts 5.9 s / 6.1 s. Drift: 8.0 s / 8.0 s, in GET /alerts 13.6 s / 14.0 s | EKS | 2026-11-30 | ca7b546 | `measure.py --context eks-telemetry detection --runs 10`, right after chaos | EKS 1.37, 2 x c7i-flex.large (2 vCPU, 4 GiB), us-east-2; k6 in the cluster | [results/2026-11-30/detection-092734.json](results/2026-11-30/detection-092734.json) |
+| <a id="batched-throughput"></a>Batched calls: sustained readings/s and p95 (10 min) | 4,000 (80 batches/s): k6 passed (48,001 / 48,001 requests accepted, 0 failed, 0 dropped), p95 5.79 ms (median 3.11 ms, max 152.5 ms), nothing dead-lettered. Queue not growing: it reached 1,808 in the first minute, from one replica, then its mean per minute stayed between 40 and 369 ([see note](#batched-note)) | kind | 2026-12-31 | 61b60c3 ([PR #88](https://github.com/Danie1Le/Rocket-Telemetry-Monitor/pull/88)) | `measure.py sustained --rate 80 --duration 600`, stores emptied first | i7-9700F, 16 GB host; Docker Desktop 8 CPU, 7.7 GiB | [results/2026-12-31/sustained-131830.json](results/2026-12-31/sustained-131830.json) ([k6](results/2026-12-31/sustained-131830-k6.txt)) |
+| <a id="batched-throughput-30"></a>Batched calls: the 2026-11-10 sustained rate again (10 min) | 1,500 (30 batches/s): k6 passed (18,001 / 18,001 requests accepted, 0 failed, 0 dropped), p95 6.06 ms (median 2.99 ms, max 128.9 ms), nothing dead-lettered. Queue not growing: first-minute mean 119.9, last-minute mean 22.0, max 356 | kind | 2026-12-31 | 61b60c3 ([PR #88](https://github.com/Danie1Le/Rocket-Telemetry-Monitor/pull/88)) | `measure.py sustained --rate 30 --duration 600`, right after the second ramp | i7-9700F, 16 GB host; Docker Desktop 8 CPU, 7.7 GiB | [results/2026-12-31/sustained-125438.json](results/2026-12-31/sustained-125438.json) ([k6](results/2026-12-31/sustained-125438-k6.txt)) |
+| <a id="batched-ramp"></a>Ramp before and after batched calls: largest queue, and time from the end of the load to an empty queue | Before: 7,933 / 7,360 messages, 226.1 s / 205.9 s. After: 1,016 / 1,270 messages, 6.1 s / 10.3 s (about 30 s from the peak, [see note](#batched-note)). Two ramps each. No step of any ramp failed or dropped a request, up to 4,000 readings/s (80 batches/s) | kind | 2026-12-31 | Before: 2fc5cd7. After: 61b60c3 ([PR #88](https://github.com/Danie1Le/Rocket-Telemetry-Monitor/pull/88)) | `measure.py scale --steps 5,10,20,40,80 --step-seconds 120`, in the order after, before, before, after, on one cluster | i7-9700F, 16 GB host; Docker Desktop 8 CPU, 7.7 GiB | Before: [ramp 1](results/2026-12-31/scale-120452.json) ([k6](results/2026-12-31/scale-120452-k6.txt)), [ramp 2](results/2026-12-31/scale-122353.json) ([k6](results/2026-12-31/scale-122353-k6.txt)). After: [ramp 1](results/2026-12-31/scale-114631.json) ([k6](results/2026-12-31/scale-114631-k6.txt)), [ramp 2](results/2026-12-31/scale-124243.json) ([k6](results/2026-12-31/scale-124243-k6.txt)) |
+| <a id="batched-chaos"></a>Batched calls: chaos, stored readings and alerts vs expected, pods killed | Pass: 15,005 / 15,005 stored `readings` items (3,001 batches x 5 sensors) and 20 / 20 alerts, none missing or extra; 29 processor pods force-deleted; all 3,001 requests accepted; nothing dead-lettered | kind | 2026-12-31 | 61b60c3 ([PR #88](https://github.com/Danie1Le/Rocket-Telemetry-Monitor/pull/88)) | `measure.py chaos --duration 300` (10 batches/s, visibility timeout 5 s, one pod killed every 10 s), on a new cluster | i7-9700F, 16 GB host; Docker Desktop 8 CPU, 7.7 GiB | [results/2026-12-31/chaos-114024.json](results/2026-12-31/chaos-114024.json) ([k6](results/2026-12-31/chaos-114024-k6.txt)) |
 | <a id="coverage-rules"></a>Coverage, anomaly rules | 100% of statements (`rules.py`, 115) | local | 2026-11-10 | 0707122 | `cd processor && uv run pytest -q --cov=processor` (167 passed) | n/a | [results/2026-11-10/coverage-processor.txt](results/2026-11-10/coverage-processor.txt) |
 | <a id="coverage"></a>Coverage, overall | Processor 99% of statements (378); ingest 97% of instructions, 79% of branches (JaCoCo) | local | 2026-11-10 | 0707122 | `cd processor && uv run pytest -q --cov=processor` (167 passed); `cd ingest && ./gradlew test jacocoTestReport -q` (32 passed) | n/a | [processor](results/2026-11-10/coverage-processor.txt), [ingest](results/2026-11-10/coverage-ingest.txt) |
 
@@ -142,7 +148,29 @@ by-type check found no EKS cluster, running instance, EBS volume, load balancer,
 Elastic IP, ECR repository, VPC, queue, table, topic, alarm or log group. Only the bootstrap
 budgets were kept.
 
-<a id="sustained-attempts"></a>Every sustained attempt, in order. Only the last passed:
+<a id="batched-note"></a>Batched calls, 2026-12-31: before is 2fc5cd7, the last commit before
+[PR #83](https://github.com/Danie1Le/Rocket-Telemetry-Monitor/pull/83). After is 61b60c3, the head of
+PR #88, which is PRs #83 to #88 together: the batched calls, and also the new `readings` key, shorter
+state lifetimes and the `silence` rule. The effect of each was not measured on its own. All runs
+used one kind cluster. ElasticMQ, DynamoDB Local and Valkey were restarted empty before each ramp but
+the first, which followed the chaos run, and before the 80 batches/s run. The simulator ran throughout
+and added about 1 batch/s.
+
+At 80 batches/s the code before kept falling behind with 5 replicas. After the load it drained about
+35 batches/s, so it could not hold 40 batches/s either. With batched calls the queue is a sawtooth: one replica
+falls behind, KEDA adds four, they empty the queue while the load runs, and KEDA goes back to one. So the
+6.1 s and 10.3 s depend on where in the sawtooth the load stopped. From the peak to an empty queue took
+31 s and 27 s, with the load still running. The samples are ~5 s apart (median).
+
+KEDA scale-up was 31.6 s / 41.3 s after and 45.7 s / 40.0 s before. Scale-down reads 0.0 s in both ramps
+after, which is not a real time: the queue was empty before the added replicas counted as Ready.
+
+Compare these rows with each other, not with 2026-11-10. Docker's disk had moved from an SSD to a hard
+disk since then, and the code before now passes the 80 batches/s step, where k6 dropped batches in
+November. The host was short of memory: free RAM fell to 913 MB, and was under 1 GB for part
+of every run but the chaos run and the first ramp of each version. Those samples were not saved to `results/`.
+
+<a id="sustained-attempts"></a>Every sustained attempt of 2026-11-10, in order. Only the last passed:
 
 | Run | Rate (batches/s) | Cluster | Result |
 |---|---|---|---|
