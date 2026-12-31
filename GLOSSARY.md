@@ -53,11 +53,11 @@ Abnormal behaviour the system detects in readings. An anomaly is an observation,
 _Avoid_: Fault, outlier, incident
 
 **Rule**:
-A named check that detects one kind of anomaly, such as threshold, rate of change, drift, dropout, or flatline.
+A named check that detects one kind of anomaly, such as threshold, rate of change, drift, dropout, flatline, or silence (a whole engine sends nothing).
 _Avoid_: Detector, check, policy
 
 **Alert**:
-The record of one detected anomaly. It opens when a rule first fires and closes when the readings return to normal; for threshold and rate of change, once they have stayed normal for a second. Each alert is either a warning or critical.
+The record of one detected anomaly. It is about one sensor, or for silence about one engine. It opens when a rule first fires and closes when the readings return to normal; for threshold and rate of change, once they have stayed normal for a second. Each alert is either a warning or critical.
 _Avoid_: Alarm, notification, warning
 
 ### Showing the system

@@ -109,8 +109,9 @@ def _update(keys: list[str], change):
 def detect(message: dict) -> dict[str, list[dict]]:
     """Run the rules for each sensor expected in the message's batch.
 
-    Value rules run on present sensors, dropout on all. Returns the pending events of
-    each rule-state key that has any: new ones plus any an earlier call did not write.
+    Value rules run on present sensors, dropout on all, silence once for the engine.
+    Returns the pending events of each rule-state key that has any: new ones plus any an
+    earlier call did not write.
     """
     config = load_sensors()
     flight_id, phase, second = message["flightId"], message["phase"], message["second"]
@@ -124,6 +125,9 @@ def detect(message: dict) -> dict[str, list[dict]]:
         for name, rule in to_run.items():
             key = f"rule:{flight_id}:{sensor_id}:{name}"
             runs.append((key, rule, sensor_id, readings, corrupt))
+    engine_id = message["engineId"]
+    key = f"rule:{flight_id}:{engine_id}:silence"
+    runs.append((key, rules.silence, engine_id, [], 0))
 
     def run_all(states):
         starts, *states = states
@@ -219,7 +223,7 @@ def drain(engine: str, now: int, publish, dead_letter) -> None:
         key = f"buffer:{engine}"
         cursor = valkey.get(f"cursor:{engine}")
         try:
-            second = int(cursor or _flight_start(engine))
+            second = int(cursor or rules.flight_start(engine))
         except ValueError as e:
             log.warning("%s: every batch dead-lettered: %s", engine, e)
             for s, held in valkey.hgetall(key).items():
@@ -296,14 +300,8 @@ def _leave(engine: str, cursor="", done=()) -> bool:
     return bool(_valkey().eval(LEAVE_BUFFER, len(keys), *keys, *args))
 
 
-def _flight_start(engine: str) -> int:
-    # A flightId starts with the flight's UTC start time, its first batch second.
-    start = datetime.strptime(engine[:16], "%Y%m%dT%H%M%SZ").replace(tzinfo=UTC)
-    return int(start.timestamp())
-
-
 def notify(event: dict) -> None:
-    """Email a critical alert's open, at most once per sensor per cooldown.
+    """Email a critical alert's open, at most once per sensor (or engine) per cooldown.
 
     The cooldown starts only after the publish, so a crash or failure before it never
     loses the email: the redelivery sends it. Two racing processors may both send.
@@ -314,15 +312,17 @@ def notify(event: dict) -> None:
     if _valkey().exists(key):
         return
     opened = datetime.fromtimestamp(event["openedAt"] / 1000, UTC).isoformat()
+    of_engine = event["rule"] == "silence"
+    value = [] if event["peakValue"] is None else [f"Value: {event['peakValue']}"]
     _sns().publish(
         TopicArn=os.environ["ALERTS_TOPIC_ARN"],
         Subject=f"Critical alert: {event['sensorId']} {event['rule']}",
         Message="\n".join(
             [
                 f"Flight: {event['flightId']}",
-                f"Sensor: {event['sensorId']}",
+                f"{'Engine' if of_engine else 'Sensor'}: {event['sensorId']}",
                 f"Rule: {event['rule']}",
-                f"Value: {event['peakValue']}",
+                *value,
                 f"Opened at: {opened}",
                 f"Detail: {event['detail']}",
             ]

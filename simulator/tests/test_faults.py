@@ -195,7 +195,7 @@ def test_scenario_faults_fall_in_ascent_hold(cfg, name):
     assert len(faults) == 1
     ascent_start = sum(p["durationSeconds"] for p in cfg["phases"][:2])
     ascent_end = ascent_start + cfg["phases"][2]["durationSeconds"]
-    grace = max(r["graceSeconds"] for r in cfg["rules"].values())
+    grace = max(r.get("graceSeconds", 0) for r in cfg["rules"].values())
     for f in faults:
         assert ascent_start + grace <= f["startSecond"]
         assert f["startSecond"] + f["durationSeconds"] <= ascent_end

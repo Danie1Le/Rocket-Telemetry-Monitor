@@ -1,4 +1,5 @@
-"""Rules as pure functions over one sensor's readings for one second.
+"""Rules as pure functions over one sensor's readings for one second. Silence is about a
+whole engine instead: its `sensor_id` is the engine's id.
 
 A rule is `(config, state, readings, ctx) -> (new_state, events)`:
 - `config` is the parsed sensors.yaml, `readings` the sensor's `[{ts, value}]` from one batch.
@@ -8,7 +9,8 @@ A rule is `(config, state, readings, ctx) -> (new_state, events)`:
   A `close` event holds the alert's key fields, closedAt and the final peakValue.
 
 Readings with a ts at or before the last one seen (`lastTs`) are skipped, so a redelivered
-or late second cannot re-open or close an alert. Dropout does the same per batch second.
+or late second cannot re-open or close an alert. Dropout and silence do the same per
+batch second.
 
 A threshold or rate_of_change alert closes once its readings have been normal for
 `normalSeconds`; drift and flatline, which already look back over seconds, close on the
@@ -21,6 +23,7 @@ readings for good, stays open.
 
 import math
 from dataclasses import dataclass
+from datetime import UTC, datetime
 
 
 @dataclass(frozen=True)
@@ -86,9 +89,51 @@ def dropout(config: dict, state: dict, readings: list[dict], ctx: Context):
     missing = ctx.second - missing_from + 1
     if "openedAt" in state or missing < rules["missingSeconds"]:
         return state, []
-    state["openedAt"] = missing_from * 1000
+    opened_at = state["openedAt"] = missing_from * 1000
     detail = f"{sensor_type} missing for {missing} s in {ctx.phase}"
-    return state, [_opened(key, spec, ctx, state["openedAt"], None, detail)]
+    return state, [_opened(key, spec["severity"], ctx.phase, opened_at, None, detail)]
+
+
+def silence(config: dict, state: dict, readings: list[dict] | None, ctx: Context):
+    """Fires when an engine sends no batch for silentSeconds in mid-flight.
+
+    Call once per batch; it closes the alert. Call with readings=None to say that time has
+    reached ctx.second with no newer batch from the engine. Either call can open the alert,
+    after a gap long enough, and both open the same one: it depends only on the config and
+    on the last batch. Opens at the first missing second, with the last batch's phase.
+    """
+    last = state.get("lastSecond")
+    if last is not None and ctx.second <= last:
+        return state, []
+    silent = config["rules"]["silence"]["silentSeconds"]
+    key = {"flightId": ctx.flight_id, "sensorId": ctx.sensor_id, "rule": "silence"}
+    state, events = dict(state), []
+    if (
+        last is not None
+        and "openedAt" not in state
+        and ctx.second - last > silent
+        # All of it before the flight's planned end: an engine that finishes sends no more.
+        and last + silent < flight_start(ctx.flight_id) + _flight_seconds(config)
+    ):
+        phase, state["openedAt"] = state["phase"], (last + 1) * 1000
+        detail = f"no batch for {silent} s in {phase}"
+        events.append(_opened(key, "critical", phase, state["openedAt"], None, detail))
+    if readings is None:
+        return state, events
+    if "openedAt" in state:
+        closed = {"openedAt": state.pop("openedAt"), "closedAt": ctx.second * 1000}
+        events.append({"event": "close", **key, **closed, "peakValue": None})
+    return state | {"lastSecond": ctx.second, "phase": ctx.phase}, events
+
+
+def flight_start(flight_id: str) -> int:
+    """The flight's first batch second: its id starts with the UTC start time."""
+    start = datetime.strptime(flight_id[:16], "%Y%m%dT%H%M%SZ").replace(tzinfo=UTC)
+    return int(start.timestamp())
+
+
+def _flight_seconds(config: dict) -> int:
+    return sum(phase["durationSeconds"] for phase in config["phases"])
 
 
 def _outside_limits(reading: dict, lim: dict, state: dict):
@@ -166,12 +211,12 @@ def _setup(rule, config, ctx):
     return sensor_type, spec, config["rules"][rule], key
 
 
-def _opened(key, spec, ctx, opened_at, peak, detail):
+def _opened(key, severity, phase, opened_at, peak, detail):
     return {
         "event": "open",
         **key,
-        "severity": spec["severity"],
-        "phase": ctx.phase,
+        "severity": severity,
+        "phase": phase,
         "openedAt": opened_at,
         "peakValue": peak,
         "detail": detail,
@@ -243,7 +288,9 @@ def _evaluate(rule, config, state, readings, ctx, offence):
             }
             reported_peak = value
             detail = f"{sensor_type} {detail} for {ctx.phase}"
-            events.append(_opened(key, spec, ctx, opened_at, value, detail))
+            events.append(
+                _opened(key, spec["severity"], ctx.phase, opened_at, value, detail)
+            )
     if "openedAt" in state and state["peakValue"] != reported_peak:
         events.append(
             {

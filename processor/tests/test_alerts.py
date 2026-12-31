@@ -153,12 +153,13 @@ def fake(monkeypatch):
     return valkey, written
 
 
-def test_value_rules_run_on_present_sensors_and_dropout_on_every_expected_one(fake):
+def test_value_rules_run_on_present_sensors_dropout_on_all_and_silence_once(fake):
     valkey, _ = fake
     alerts.record(batch(0, missing=["fuel_flow"], corrupt=["vibration"]))
 
     present = ["chamber_temp", "tank_pressure", "valve_position"]
-    assert set(valkey.data) == {f"phase:{FLIGHT_ID}"} | {
+    engine_keys = {f"phase:{FLIGHT_ID}", f"rule:{FLIGHT_ID}:engine-1:silence"}
+    assert set(valkey.data) == engine_keys | {
         f"rule:{FLIGHT_ID}:engine-1.{t}:{rule}"
         for t in CONFIG["sensorTypes"]
         for rule in ["dropout", *(alerts.VALUE_RULES if t in present else [])]
@@ -273,6 +274,23 @@ def test_critical_open_emails_flight_sensor_rule_value_and_time(sns):
         f"Value: {SPIKE}",
         "Opened at: 2026-11-09T14:04:11+00:00",
         "Detail: value above max",
+    ]
+
+
+def test_an_engines_email_names_the_engine_and_no_value(sns):
+    sent, _ = sns
+    silent = {"sensorId": "engine-1", "rule": "silence", "peakValue": None}
+    alerts.notify(
+        {**critical_open(), **silent, "detail": "no batch for 40 s in ascent"}
+    )
+    [(subject, body)] = sent
+    assert subject == "Critical alert: engine-1 silence"
+    assert body.splitlines() == [
+        f"Flight: {FLIGHT_ID}",
+        "Engine: engine-1",
+        "Rule: silence",
+        "Opened at: 2026-11-09T14:04:11+00:00",
+        "Detail: no batch for 40 s in ascent",
     ]
 
 
@@ -884,6 +902,29 @@ def test_a_batch_of_any_age_is_checked_while_the_cursor_lives(fake):
     assert opened(published) == SPIKE_11_OPENS
 
 
+# A silent engine: its next batch opens the alert and closes it.
+
+
+def test_a_long_gap_opens_and_closes_one_silence_alert(fake):
+    _, written = fake
+    published = []
+    for n in range(10):
+        arrive(n, 0, published)
+    back = 10 + CONFIG["rules"]["silence"]["silentSeconds"]
+    arrive(back, 100, published)
+    assert written == []  # it waits for the missing seconds first
+
+    arrive(back + 1, 100 + WAIT, published)
+
+    assert opened(published) == [("silence", MS + 10_000)]
+    assert [(e["event"], e["sensorId"], e.get("closedAt")) for e in written] == [
+        ("open", "engine-1", None),
+        ("close", "engine-1", MS + back * 1000),
+    ]
+    arrive(back, 200, published)  # redelivered
+    assert len(written) == 2
+
+
 # Integration: real Valkey and DynamoDB Local.
 
 
@@ -1044,7 +1085,7 @@ def test_a_message_redriven_after_its_state_expired_raises_no_second_alert(
 
 
 @pytest.mark.integration
-def test_the_keys_an_engines_flight_leaves_take_about_7150_bytes(alerts_table):
+def test_the_keys_an_engines_flight_leaves_take_about_7350_bytes(alerts_table):
     """If this grows, so does the memory a flight takes, and fewer engines fit than ADR
     0001 says. Counts the keys alone, so no client's buffer can change it."""
     rng, messages = random.Random(1), [batch(n) for n in range(12)]
@@ -1058,9 +1099,9 @@ def test_the_keys_an_engines_flight_leaves_take_about_7150_bytes(alerts_table):
 
     valkey = alerts._valkey()
     keys = valkey.keys("*")
-    assert len(keys) == 27  # 25 rule states, the cursor and the phase start
+    assert len(keys) == 28  # 26 rule states, the cursor and the phase start
     size = sum(valkey.memory_usage(key, samples=0) for key in keys)
-    assert size == pytest.approx(7150, rel=0.05)
+    assert size == pytest.approx(7350, rel=0.05)
 
 
 @pytest.mark.integration

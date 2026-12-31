@@ -82,6 +82,7 @@ class AlertsIT {
         "412.7",
         1794233053100L);
     put(dynamo, FLIGHT, 1794233020000L, "engine-1.tank_pressure", "dropout", null, null);
+    put(dynamo, FLIGHT, 1794233040000L, "engine-1", "silence", null, null);
     put(dynamo, FLIGHT, 1794233090000L, "engine-1.chamber_temp", "drift", "801.5", null);
     put(dynamo, OTHER_FLIGHT, 1794233060000L, "engine-1.tank_pressure", "threshold", "400", null);
   }
@@ -135,6 +136,7 @@ class AlertsIT {
     assertEquals(
         List.of(
             "1794233020000#engine-1.tank_pressure#dropout",
+            "1794233040000#engine-1#silence",
             "1794233050300#engine-1.tank_pressure#threshold",
             "1794233090000#engine-1.chamber_temp#drift"),
         keys(alerts));
@@ -142,7 +144,7 @@ class AlertsIT {
     for (var alert : alerts) {
       assertEquals(List.of(), List.copyOf(schema.validate(alert)));
     }
-    assertEquals(412.7, alerts.get(1).get("peakValue").asDouble());
+    assertEquals(412.7, alerts.get(2).get("peakValue").asDouble());
     assertEquals(true, alerts.get(0).get("peakValue").isNull());
   }
 

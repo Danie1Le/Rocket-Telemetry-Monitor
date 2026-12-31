@@ -11,6 +11,7 @@ from processor.rules import (
     dropout,
     flatline,
     rate_of_change,
+    silence,
     threshold,
 )
 
@@ -671,3 +672,118 @@ def test_dropout_skips_seconds_at_or_before_the_last_batch(batches, expected):
     events = run_dropout(batches)
 
     assert [(e["event"], e["openedAt"], e.get("closedAt")) for e in events] == expected
+
+
+# A silence flight starts at SECOND and lasts 180 s.
+SILENCE_FLIGHT = "20261109T140401Z-7f3a"
+SILENT = CONFIG["rules"]["silence"]["silentSeconds"]
+
+
+def run_silence(calls):
+    """One silence call per (n, phase) for second SECOND + n: a batch in that phase, or with
+    None no batch by then. State goes through JSON."""
+    state, events = {}, []
+    for n, phase in calls:
+        ctx = Context(SILENCE_FLIGHT, "engine-1", phase or "", 0, SECOND + n, 0)
+        readings = [] if phase else None
+        state, new = silence(CONFIG, json.loads(json.dumps(state)), readings, ctx)
+        events += new
+    return events
+
+
+def seconds(events):
+    return [
+        (
+            e["event"],
+            *(e[k] // 1000 - SECOND for k in ("openedAt", "closedAt") if k in e),
+        )
+        for e in events
+    ]
+
+
+def test_silence_opens_at_the_first_missing_second_and_the_next_batch_closes_it():
+    opened, closed = run_silence([(38, "ignition"), (39, "ignition"), (90, "ascent")])
+
+    key = {
+        "flightId": SILENCE_FLIGHT,
+        "sensorId": "engine-1",
+        "rule": "silence",
+        "openedAt": MS + 40_000,
+    }
+    assert opened == {
+        "event": "open",
+        **key,
+        "severity": "critical",
+        "phase": "ignition",
+        "peakValue": None,
+        "detail": "no batch for 40 s in ignition",
+    }
+    assert closed == {
+        "event": "close",
+        **key,
+        "closedAt": MS + 90_000,
+        "peakValue": None,
+    }
+    validate_alert(opened, closed)
+
+
+@pytest.mark.parametrize("noticed_at", [80, 85, 200, 10_000])
+def test_silence_is_the_same_alert_whenever_it_is_noticed(noticed_at):
+    last, back = (39, "ignition"), (90, "ascent")
+    at_once = run_silence([last, back])
+
+    noticed = run_silence([last, (noticed_at, None), (noticed_at + 1, None)])
+
+    assert noticed == at_once[:1]
+    if noticed_at < 90:
+        assert run_silence([last, (noticed_at, None), back]) == at_once
+
+
+@pytest.mark.parametrize("by", [None, "ascent"])
+def test_silence_needs_silent_seconds_without_a_batch(by):
+    assert run_silence([(50, "ascent"), (50 + SILENT, by)]) == []
+    assert (
+        run_silence([(50, "ascent"), (51 + SILENT, by)])[0]["openedAt"] == MS + 51_000
+    )
+
+
+@pytest.mark.parametrize("by", [None, "engine_cutoff"])
+def test_silence_that_reaches_the_flights_planned_end_is_none(by):
+    end = sum(p["durationSeconds"] for p in CONFIG["phases"])
+    last = end - SILENT - 1
+    assert run_silence([(last, "ascent"), (end + 500, by)])[0]["event"] == "open"
+    for late in range(last + 1, end + 60):
+        assert run_silence([(late, "ascent"), (end + 500, by)]) == []
+
+
+def test_silence_skips_seconds_at_or_before_the_last_batch():
+    calls = [(50, "ascent"), (40, None), (95, None), (49, "ascent"), (50, "ascent")]
+    assert seconds(run_silence(calls)) == [("open", 51)]
+    assert seconds(run_silence([*calls, (96, "ascent"), (60, "ascent")])) == [
+        ("open", 51),
+        ("close", 51, 96),
+    ]
+
+
+def test_an_engine_silent_twice_raises_two_alerts():
+    calls = [(0, "pre_launch"), (45, None), (50, "ascent"), (95, None)]
+    assert seconds(run_silence(calls)) == [("open", 1), ("close", 1, 50), ("open", 51)]
+
+
+def test_an_engine_never_heard_from_raises_no_silence():
+    assert run_silence([(100, None)]) == []
+    assert run_silence([(100, "ascent")]) == []
+
+
+@pytest.mark.parametrize(
+    ("sensor_id", "rule"), [("engine-1.fuel_flow", "silence"), ("engine-1", "dropout")]
+)
+def test_only_silence_names_an_engine_in_the_alert_contract(sensor_id, rule):
+    [opened] = run_silence([(50, "ascent"), (95, None)])
+    key = f"{opened['openedAt']}#{sensor_id}#{rule}"
+    item = {**opened, "sensorId": sensor_id, "rule": rule, "alertKey": key, "ttl": 1}
+    del item["event"]
+    assert not validator("alert").is_valid(item)
+    right = {"sensorId": "engine-1", "rule": "silence"}
+    item |= {**right, "alertKey": f"{opened['openedAt']}#engine-1#silence"}
+    validator("alert").validate(item)
