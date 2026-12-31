@@ -116,10 +116,25 @@ class FakeValkey:
         if not self.data.get(key):
             self.data.pop(key, None)
 
-    def eval(self, script, numkeys, buffer, cursor, buffered, engine, ttl, to, *done):
-        assert (script, numkeys) == (alerts.LEAVE_BUFFER, 3)
+    def zscore(self, key, member):
+        return self.data.get(key, {}).get(member.encode())
+
+    def zrangebyscore(self, key, low, high):
+        assert low == "-inf"
+        return [m for m, score in self.data.get(key, {}).items() if score <= high]
+
+    def zrem(self, key, member):
+        self.data[key].pop(member.encode(), None)
+        if not self.data[key]:
+            del self.data[key]
+
+    def eval(self, script, numkeys, *keys_and_args):
+        assert (script, numkeys) == (alerts.LEAVE_BUFFER, 4)
+        buffer, cursor, buffered, heard, engine, ttl, to, now, *done = keys_and_args
         if to != "":
             self.set(cursor, max(int(self.get(cursor) or to), to), ttl)
+        if now != "":
+            self.data.setdefault(heard, {})[engine.encode()] = now
         self.hdel(buffer, *done)
         if not self.exists(buffer):
             self.srem(buffered, engine)
@@ -761,13 +776,14 @@ def test_state_lives_6_hours_from_its_last_write_and_a_phase_start_a_day(fake):
     valkey.pass_time(STATE_LIFE - 1)
     assert set(valkey.data) == held
     valkey.pass_time(1)
-    assert set(valkey.data) == {f"phase:{FLIGHT_ID}", alerts.BUFFERED}
+    left = {f"phase:{FLIGHT_ID}", alerts.HEARD}
+    assert set(valkey.data) == left | {alerts.BUFFERED}
 
     # The engine whose buffer expired is forgotten.
     alerts.drain_all(SECOND + 3600 + STATE_LIFE, unexpected, unexpected)
-    assert set(valkey.data) == {f"phase:{FLIGHT_ID}"}
+    assert set(valkey.data) == left
     valkey.pass_time(17 * 3600 - 1)  # a day after second 0, less a second
-    assert set(valkey.data) == {f"phase:{FLIGHT_ID}"}
+    assert set(valkey.data) == left
 
 
 def test_a_batch_redelivered_after_its_state_expired_is_stored_and_not_checked(
@@ -785,7 +801,7 @@ def test_a_batch_redelivered_after_its_state_expired_is_stored_and_not_checked(
 
     assert opened(deliver_at.published) == SPIKE_OPENS
     assert len(deliver_at.stored) == len(CONFIG["sensorTypes"])
-    assert set(valkey.data) == {f"phase:{FLIGHT_ID}"}
+    assert set(valkey.data) == {f"phase:{FLIGHT_ID}", alerts.HEARD}
     assert f"{ENGINE}: rules skip 1 old batches, seconds {SECOND + 11}" in caplog.text
 
 
@@ -1098,7 +1114,8 @@ def test_the_keys_an_engines_flight_leaves_take_about_7350_bytes(alerts_table):
     alerts.drain_all(SECOND, unexpected, unexpected)
 
     valkey = alerts._valkey()
-    keys = valkey.keys("*")
+    # One set for all engines, which an engine leaves soon after its flight.
+    keys = {*valkey.keys("*")} - {alerts.HEARD.encode()}
     assert len(keys) == 28  # 26 rule states, the cursor and the phase start
     size = sum(valkey.memory_usage(key, samples=0) for key in keys)
     assert size == pytest.approx(7350, rel=0.05)

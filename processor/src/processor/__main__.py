@@ -1,5 +1,6 @@
 """Entry point: poll the queue, store the messages' readings, buffer their batches and
-delete them, then record the alerts of each engine's batches in second order."""
+delete them, then record the alerts of each engine's batches in second order and those of
+engines that have gone silent."""
 
 import json
 import logging
@@ -22,15 +23,23 @@ STALE_AFTER_SECONDS = 60
 # Between polls while SQS is unreachable.
 RETRY_SECONDS = 5
 last_poll = time.monotonic()
+MAX_MESSAGES = 10  # SQS's limit for one receive
+# Two receives further apart than this mean the loop was stuck or its host suspended. A long
+# poll takes up to 20 s.
+MAX_POLL_GAP_SECONDS = 30
+# The clock at the first and the last of the receives this loop has taken in completely,
+# one after the other. None after a failure: batches may be waiting for redelivery.
+watched = None
 
 
-def handle(sqs, queue_url: str, dlq_url: str, messages: list[dict]) -> None:
+def handle(sqs, queue_url: str, dlq_url: str, messages: list[dict]) -> int | None:
     """Take in one receive: store the messages' readings, buffer their batches, then
     delete them, each step for all of them together. A message that can never be stored
     is dead-lettered now, on its own.
 
     A message that fails a step skips the later ones and stays on the queue, so SQS
-    redelivers it and the redrive policy moves it to the DLQ after 3 receives.
+    redelivers it and the redrive policy moves it to the DLQ after 3 receives. If there
+    is one, returns None; else the newest second of the valid messages, 0 without any.
     """
     now = int(time.time())
     valid, done = [], []
@@ -66,6 +75,9 @@ def handle(sqs, queue_url: str, dlq_url: str, messages: list[dict]) -> None:
             log.exception("messages %s left for redelivery", ids)
     if done:
         _delete(sqs, queue_url, done)
+    if len(done) < len(messages):
+        return None
+    return max((body["second"] for _, body, _ in valid), default=0)
 
 
 def _delete(sqs, queue_url: str, messages: list[dict]) -> None:
@@ -86,15 +98,20 @@ def _delete(sqs, queue_url: str, messages: list[dict]) -> None:
 def poll(sqs, queue_url: str, dlq_url: str, wait_seconds: int = 20) -> None:
     """One receive of up to 10 messages, handled together, then a drain of every
     engine with buffered batches before the next receive. A batch that keeps failing
-    there is dead-lettered as its stored message."""
-    global last_poll
+    there is dead-lettered as its stored message. Then a check for silent engines."""
+    global last_poll, watched
+    before, watched = watched, None  # until all of this has gone well
     response = sqs.receive_message(
-        QueueUrl=queue_url, MaxNumberOfMessages=10, WaitTimeSeconds=wait_seconds
+        QueueUrl=queue_url,
+        MaxNumberOfMessages=MAX_MESSAGES,
+        WaitTimeSeconds=wait_seconds,
     )
-    last_poll = time.monotonic()
-    if messages := response.get("Messages"):
+    last_poll, now = time.monotonic(), int(time.time())
+    messages, reached = response.get("Messages", []), now
+    if messages:
+        reached = None
         try:
-            handle(sqs, queue_url, dlq_url, messages)
+            reached = handle(sqs, queue_url, dlq_url, messages)
         except Exception:  # the delete; every other step's failure is logged inside
             ids = [message["MessageId"] for message in messages]
             log.exception("messages %s left for redelivery", ids)
@@ -104,8 +121,19 @@ def poll(sqs, queue_url: str, dlq_url: str, wait_seconds: int = 20) -> None:
 
     try:  # each engine's failure is logged inside; this catches Valkey being down
         alerts.drain_all(int(time.time()), alerts.notify, dead_letter)
+        if reached is None:
+            return
+        since, last = before or (now, now)
+        if now - last > MAX_POLL_GAP_SECONDS:
+            since = now
+        # Batches held back by an outage or a dead processor also look like silence, so the
+        # loop must first have gone well for as long. After a full receive, more may wait.
+        silent = load_sensors()["rules"]["silence"]["silentSeconds"]
+        if now - since >= silent and len(messages) < MAX_MESSAGES:
+            alerts.check_silence(now, reached, alerts.notify)
+        watched = since, now
     except Exception:
-        log.exception("draining buffered batches failed")
+        log.exception("recording alerts failed")
 
 
 def run(sqs, queue_url: str, dlq_url: str, stop: threading.Event) -> None:

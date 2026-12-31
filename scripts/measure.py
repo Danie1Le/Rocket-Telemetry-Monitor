@@ -22,7 +22,8 @@ command writes its raw output to results/<UTC date>/.
       timeout is cut to CHAOS_VISIBILITY seconds (restored afterwards). Expected: one
       `readings` item per sensor for each distinct (engine, second) batch that ingest
       accepted (202, nothing rejected), and exactly the spike scenario's alerts on each
-      engine that had an accepted spiked batch. Stored items and alerts must equal these,
+      engine that had an accepted spiked batch. A silence alert that is still open is left
+      out: it says that the load stopped. Stored items and alerts must equal these,
       and every batch must have been accepted, or the expected counts are unsure. Missing
       and extra readings and alerts are reported separately.
 
@@ -130,7 +131,9 @@ while True:
 # shortcut: one query page (1 MB) of alerts, far more than one flight raises.
 alerts = ddb.Table(os.environ['ALERTS_TABLE']).query(
     KeyConditionExpression=Key('flightId').eq(flight))['Items']
-print(json.dumps({'readings': count, 'alerts': sorted([a['sensorId'], a['rule']] for a in alerts)}))
+# An open silence alert only says that the load stopped. A closed one was raised under load.
+print(json.dumps({'readings': count, 'alerts': sorted(
+    [a['sensorId'], a['rule']] for a in alerts if a['rule'] != 'silence' or 'closedAt' in a)}))
 """
 
 

@@ -144,6 +144,8 @@ scripts/kind-down.sh
 
 `sustained`, `scale` and `chaos` also wait for an empty queue and a single processor replica, before and after the load, for up to 10 minutes each time.
 
+Stopping an engine in mid-Flight raises a critical `silence` Alert about 40 seconds later. Load that stops within about 140 seconds, such as `chaos`, does that for each of its engines, because all of it is one Flight. So does restarting the simulator. This is correct, but on AWS each of these Alerts sends an email. `chaos` leaves them out of its count.
+
 `GET /alerts` returns a Flight's Alerts. Both `GET /alerts` and `POST /readings` need the `X-Api-Key` header. `scripts/kind-up.sh` generates the key into the Secret `ingest-api-key`. Only `/actuator/health` (and its `liveness` and `readiness` groups) is open; no other Actuator endpoint is exposed. In the example below, `curl -H @-` reads the header from stdin, which keeps the key off the command line.
 
 This prints the id of the latest Flight:
@@ -224,11 +226,12 @@ The two integration suites use Testcontainers: they need Docker, but not `docker
 
 ## Limitations
 
-- **A silent engine raises no Alert.** Rules run only when Batches arrive. If an engine stops sending, nothing fires, and an Alert that was open stays open. An Alert still open when its Flight ends stays open too.
+- **Some silent engines raise no Alert.** An engine that sends nothing for 40 seconds in mid-Flight raises one ([ADR 0003](docs/adr/0003-silent-engines-are-found-by-the-poll-loop.md)). Not covered are a shorter silence, one in the last 40 seconds of a Flight, an engine that never sent anything, and any engine while the queue never catches up.
+- **An Alert can stay open.** An engine that has gone silent sends nothing that could close its Sensors' open Alerts. An Alert still open when its Flight ends stays open too.
 - **A lost Batch delays Alerts.** Rules check an engine's Batches in order. If one is lost, the later ones wait up to about 40 seconds for it, and so do their Alerts.
 - **Very late Readings raise no Alerts.** Readings that reach the processor more than about 6 hours late, as after a long outage, are stored but not checked.
 - **One problem can raise several Alerts.** An Alert closes when the Readings return to normal, so a problem that comes and goes can open a new one.
-- **Few Alerts are emailed.** Only critical ones are (`chamber_temp` and `tank_pressure`), and only when they open, not when they close. After an email, the same Sensor sends no other for 10 minutes, whatever the Rule or Flight. Locally, no email is sent at all.
+- **Few Alerts are emailed.** Only critical ones are (`chamber_temp`, `tank_pressure` and a silent engine), and only when they open, not when they close. After an email, the same Sensor or engine sends no other for 10 minutes, whatever the Rule or Flight. Locally, no email is sent at all.
 
 ## More
 
