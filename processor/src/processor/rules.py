@@ -36,6 +36,8 @@ class Context:
     # the batch's epoch second, and the sensor's rejectedCounts in it (0 if none)
     second: int
     corrupt: int
+    # the processor's clock, which only silence reads
+    now: int = 0
 
 
 def threshold(config: dict, state: dict, readings: list[dict], ctx: Context):
@@ -101,6 +103,9 @@ def silence(config: dict, state: dict, readings: list[dict] | None, ctx: Context
     reached ctx.second with no newer batch from the engine. Either call can open the alert,
     after a gap long enough, and both open the same one: it depends only on the config and
     on the last batch. Opens at the first missing second, with the last batch's phase.
+
+    A gap is silence only if the last batch was also recorded silentSeconds ago by the
+    clock. If not, the queue is behind, and the missing batches may still be on it.
     """
     last = state.get("lastSecond")
     if last is not None and ctx.second <= last:
@@ -112,6 +117,8 @@ def silence(config: dict, state: dict, readings: list[dict] | None, ctx: Context
         last is not None
         and "openedAt" not in state
         and ctx.second - last > silent
+        # Without `heardAt` there is no telling. This batch saves it.
+        and ctx.now - state.get("heardAt", ctx.now) >= silent
         # All of it before the flight's planned end: an engine that finishes sends no more.
         and last + silent < flight_start(ctx.flight_id) + _flight_seconds(config)
     ):
@@ -123,7 +130,8 @@ def silence(config: dict, state: dict, readings: list[dict] | None, ctx: Context
     if "openedAt" in state:
         closed = {"openedAt": state.pop("openedAt"), "closedAt": ctx.second * 1000}
         events.append({"event": "close", **key, **closed, "peakValue": None})
-    return state | {"lastSecond": ctx.second, "phase": ctx.phase}, events
+    heard = {"lastSecond": ctx.second, "phase": ctx.phase, "heardAt": ctx.now}
+    return state | heard, events
 
 
 def flight_start(flight_id: str) -> int:

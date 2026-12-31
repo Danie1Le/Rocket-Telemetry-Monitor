@@ -18,6 +18,7 @@ batch arrives to close it, and v1 has no timers.
 import json
 import logging
 import os
+import time
 from contextlib import suppress
 from datetime import UTC, datetime
 from functools import cache, partial
@@ -115,7 +116,7 @@ def detect(message: dict) -> dict[str, list[dict]]:
     """
     config = load_sensors()
     flight_id, phase, second = message["flightId"], message["phase"], message["second"]
-    phase_key, runs = f"phase:{flight_id}", []
+    phase_key, runs, now = f"phase:{flight_id}", [], int(time.time())
     for sensor_type in config["sensorTypes"]:
         sensor_id = f"{message['engineId']}.{sensor_type}"
         readings = message["readings"].get(sensor_id, [])
@@ -141,7 +142,7 @@ def detect(message: dict) -> dict[str, list[dict]]:
         for run, state in zip(runs, states, strict=True):
             key, rule, sensor_id, readings, corrupt = run
             ctx = rules.Context(
-                flight_id, sensor_id, phase, second - start, second, corrupt
+                flight_id, sensor_id, phase, second - start, second, corrupt, now
             )
             changed[key] = _step(rule, config, readings, ctx, state)
             if events := changed[key]["pending"]:

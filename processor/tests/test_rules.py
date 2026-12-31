@@ -681,10 +681,11 @@ SILENT = CONFIG["rules"]["silence"]["silentSeconds"]
 
 def run_silence(calls):
     """One silence call per (n, phase) for second SECOND + n: a batch in that phase, or with
-    None no batch by then. State goes through JSON."""
+    None no batch by then. The clock says n too, or a third item. State goes through JSON."""
     state, events = {}, []
-    for n, phase in calls:
-        ctx = Context(SILENCE_FLIGHT, "engine-1", phase or "", 0, SECOND + n, 0)
+    for n, phase, *clock in calls:
+        now = SECOND + (clock[0] if clock else n)
+        ctx = Context(SILENCE_FLIGHT, "engine-1", phase or "", 0, SECOND + n, 0, now)
         readings = [] if phase else None
         state, new = silence(CONFIG, json.loads(json.dumps(state)), readings, ctx)
         events += new
@@ -754,6 +755,29 @@ def test_silence_that_reaches_the_flights_planned_end_is_none(by):
     assert run_silence([(last, "ascent"), (end + 500, by)])[0]["event"] == "open"
     for late in range(last + 1, end + 60):
         assert run_silence([(late, "ascent"), (end + 500, by)]) == []
+
+
+@pytest.mark.parametrize("by", [None, "ascent"])
+def test_a_gap_is_no_silence_if_the_last_batch_was_just_recorded(by):
+    # The queue is behind: second 50 was recorded at 150.
+    assert run_silence([(50, "ascent", 150), (110, by, 149 + SILENT)]) == []
+    [opened, *_] = run_silence([(50, "ascent", 150), (110, by, 150 + SILENT)])
+    assert opened == run_silence([(50, "ascent"), (110, by)])[0]
+
+
+@pytest.mark.parametrize("by", [None, "ascent"])
+def test_a_silence_state_without_a_clock_time_opens_nothing_and_is_completed(by):
+    ctx = Context(
+        SILENCE_FLIGHT, "engine-1", "ascent", 0, SECOND + 110, 0, SECOND + 110
+    )
+    old = {"lastSecond": SECOND + 50, "phase": "ascent"}
+    state, events = silence(CONFIG, old, [] if by else None, ctx)
+    assert events == []
+    assert state == (
+        old
+        if by is None
+        else {"lastSecond": SECOND + 110, "phase": "ascent", "heardAt": SECOND + 110}
+    )
 
 
 def test_silence_skips_seconds_at_or_before_the_last_batch():
