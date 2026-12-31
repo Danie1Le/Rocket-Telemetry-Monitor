@@ -362,6 +362,8 @@ def _check_engine(engine: str, now: int, reached: int, publish) -> None:
         # Last, so a crash before it only repeats the check. An alert is open, or none can
         # open any more: the engine's next batch puts it back.
         if reached - state.get("lastSecond", 0) > silent:
+            # Raises if the lock expired: another processor may have put it back already.
+            lock.reacquire()
             valkey.zrem(HEARD, engine)
 
 

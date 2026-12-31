@@ -471,6 +471,28 @@ def test_a_batch_that_arrives_before_the_retry_writes_the_open_first(sim, monkey
     assert sim.alerts() == [("open", "engine-1", 60), ("close", "engine-1", 110)]
 
 
+def test_a_slow_check_does_not_forget_a_batch_recorded_meanwhile(sim, monkeypatch):
+    slow = [True]
+
+    def publish(event):
+        sim.emails.append(event)
+        if slow:
+            slow.pop()
+            sim.valkey.locks.clear()  # it expires, and another processor takes over
+            alerts.buffer([at(60)], SECOND + sim.now)
+            alerts.drain_all(SECOND + sim.now, sim.emails.append, unexpected)
+
+    monkeypatch.setattr(alerts, "notify", publish)
+    sim.send(1, range(60))
+    sim.run(170)
+    # The other processor also wrote the open again: it was still pending.
+    assert list(dict.fromkeys(sim.alerts())) == [
+        ("open", "engine-1", 60),
+        ("close", "engine-1", 60),
+        ("open", "engine-1", 61),
+    ]
+
+
 # Integration: real Valkey, DynamoDB Local and SQS.
 
 
