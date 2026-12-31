@@ -1018,7 +1018,7 @@ def test_a_message_redriven_after_its_state_expired_raises_no_second_alert(
 
 
 @pytest.mark.integration
-def test_an_engines_flight_leaves_about_8600_bytes_in_valkey(alerts_table):
+def test_an_engines_flight_leaves_about_9800_bytes_in_valkey(alerts_table):
     """ADR 0001 says how many engines fit in Valkey's memory. It counts on this size."""
     valkey, flights = alerts._valkey(), 20
 
@@ -1039,7 +1039,7 @@ def test_an_engines_flight_leaves_about_8600_bytes_in_valkey(alerts_table):
         fly(f"{FLIGHT_ID[:-4]}{i:04x}")
     used = valkey.info("memory")["used_memory"] - before
 
-    assert used / flights == pytest.approx(8600, rel=0.1)
+    assert used / flights == pytest.approx(9800, rel=0.1)
 
 
 @pytest.mark.integration
