@@ -813,6 +813,32 @@ def test_a_flight_older_than_its_state_is_checked_only_from_the_seconds_young_en
     assert skipped in caplog.text
 
 
+def test_old_batches_are_logged_once_even_if_the_drain_then_fails(
+    fake, monkeypatch, caplog
+):
+    valkey, _ = fake
+    real, failing = alerts.detect, [True]
+
+    def detect(message):
+        if message["second"] == SECOND + 31 and failing:
+            failing.pop()
+            raise ConnectionError("DynamoDB unreachable")
+        return real(message)
+
+    monkeypatch.setattr(alerts, "detect", detect)
+    now = SECOND + 30 + 5 * 3600 + 55 * 60  # second 30 is young enough
+    alerts.buffer([batch(n) for n in range(33)], now)
+    for _ in range(2):  # the second drain finds the cursor of the first
+        alerts.drain_all(now, unexpected, unexpected)
+
+    assert not failing
+    assert cursor(valkey) == SECOND + 33
+    assert alerts.BUFFERED not in valkey.data
+    assert caplog.text.count("rules skip") == 1
+    skipped = f"rules skip 30 old batches, seconds {SECOND}-{SECOND + 29}"
+    assert skipped in caplog.text
+
+
 def test_a_copy_that_arrives_during_an_engines_first_drain_is_not_logged_as_skipped(
     fake, monkeypatch, caplog
 ):
@@ -1018,28 +1044,22 @@ def test_a_message_redriven_after_its_state_expired_raises_no_second_alert(
 
 
 @pytest.mark.integration
-def test_an_engines_flight_leaves_about_9800_bytes_in_valkey(alerts_table):
+def test_the_keys_an_engines_flight_leaves_take_about_8400_bytes(alerts_table):
     """ADR 0001 says how many engines fit in Valkey's memory. It counts on this size."""
-    valkey, flights = alerts._valkey(), 20
+    rng, messages = random.Random(1), [batch(n) for n in range(12)]
+    for message in messages:
+        for sensor_id, readings in message["readings"].items():
+            spec = CONFIG["sensorTypes"][sensor_id.split(".")[1]]["phases"]["ascent"]
+            for r in readings:  # every digit, as the simulator sends
+                r["value"] = spec["nominal"] + spec["noise"] * rng.uniform(-1, 1)
+    alerts.buffer(messages, SECOND)
+    alerts.drain_all(SECOND, unexpected, unexpected)
 
-    def fly(flight_id):
-        messages = [batch(n, flight_id=flight_id) for n in range(12)]
-        for message in messages:
-            for sensor_id, readings in message["readings"].items():
-                spec = CONFIG["sensorTypes"][sensor_id.split(".")[1]]["phases"]
-                for r in readings:  # every digit, as the simulator sends
-                    noise = spec["ascent"]["noise"] * random.uniform(-1, 1)
-                    r["value"] = spec["ascent"]["nominal"] + noise
-        alerts.buffer(messages, SECOND)
-        alerts.drain_all(SECOND, unexpected, unexpected)
-
-    fly(f"{FLIGHT_ID[:-4]}ffff")  # what Valkey sets up once is not counted
-    before = valkey.info("memory")["used_memory"]
-    for i in range(flights):
-        fly(f"{FLIGHT_ID[:-4]}{i:04x}")
-    used = valkey.info("memory")["used_memory"] - before
-
-    assert used / flights == pytest.approx(9800, rel=0.1)
+    valkey = alerts._valkey()
+    keys = valkey.keys("*")
+    assert len(keys) == 27  # 25 rule states, the cursor and the phase start
+    size = sum(valkey.memory_usage(key, samples=0) for key in keys)
+    assert size == pytest.approx(8400, rel=0.02)
 
 
 @pytest.mark.integration

@@ -236,6 +236,17 @@ def drain(engine: str, now: int, publish, dead_letter) -> None:
                 # What was read is used up, or this second is missing: see what has arrived.
                 held = valkey.hgetall(key)
                 batches = {int(s): json.loads(b) for s, b in held.items()}
+                if not cursor and (old := [s for s in batches if s < first]):
+                    # Now, not at the end: if this drain fails once it has set the
+                    # cursor, the next one takes them for batches the rules saw.
+                    log.warning(
+                        "%s: rules skip %d old batches, seconds %d-%d",
+                        engine,
+                        len(old),
+                        min(old),
+                        max(old),
+                    )
+                    _leave(engine, done=old)
             later, done = [s for s in batches if s > second], []
             if second in batches:
                 held = batches[second]
@@ -254,16 +265,7 @@ def drain(engine: str, now: int, publish, dead_letter) -> None:
                 )
                 second = min(later)
             else:
-                old = [s for s in batches if s < second]
-                if not cursor and (unseen := [s for s in old if s < first]):
-                    log.warning(
-                        "%s: rules skip %d old batches, seconds %d-%d",
-                        engine,
-                        len(unseen),
-                        min(unseen),
-                        max(unseen),
-                    )
-                _leave(engine, done=old)
+                _leave(engine, done=[s for s in batches if s < second])
                 return
             # After the record: a crash in between records the batch again, idempotently.
             if not _leave(engine, second, done):
