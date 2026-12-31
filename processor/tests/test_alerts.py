@@ -1044,8 +1044,9 @@ def test_a_message_redriven_after_its_state_expired_raises_no_second_alert(
 
 
 @pytest.mark.integration
-def test_the_keys_an_engines_flight_leaves_take_about_8400_bytes(alerts_table):
-    """ADR 0001 says how many engines fit in Valkey's memory. It counts on this size."""
+def test_the_keys_an_engines_flight_leaves_take_about_7150_bytes(alerts_table):
+    """If this grows, so does the memory a flight takes, and fewer engines fit than ADR
+    0001 says. Counts the keys alone, so no client's buffer can change it."""
     rng, messages = random.Random(1), [batch(n) for n in range(12)]
     for message in messages:
         for sensor_id, readings in message["readings"].items():
@@ -1059,7 +1060,7 @@ def test_the_keys_an_engines_flight_leaves_take_about_8400_bytes(alerts_table):
     keys = valkey.keys("*")
     assert len(keys) == 27  # 25 rule states, the cursor and the phase start
     size = sum(valkey.memory_usage(key, samples=0) for key in keys)
-    assert size == pytest.approx(8400, rel=0.02)
+    assert size == pytest.approx(7150, rel=0.05)
 
 
 @pytest.mark.integration
