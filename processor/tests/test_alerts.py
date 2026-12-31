@@ -921,24 +921,50 @@ def test_a_batch_of_any_age_is_checked_while_the_cursor_lives(fake):
 # A silent engine: its next batch opens the alert and closes it.
 
 
-def test_a_long_gap_opens_and_closes_one_silence_alert(fake):
+@pytest.fixture
+def arrive_at(fake, monkeypatch):
+    """`arrive`, with the processor's clock at second `now` of the flight."""
+    clock = SimpleNamespace(now=0)
+    monkeypatch.setattr(proc.time, "time", lambda: SECOND + clock.now)
+
+    def arrive_at(n, now, published):
+        clock.now = now
+        arrive(n, SECOND + now, published)
+
+    return arrive_at
+
+
+def test_a_long_gap_opens_and_closes_one_silence_alert(fake, arrive_at):
     _, written = fake
     published = []
     for n in range(10):
-        arrive(n, 0, published)
+        arrive_at(n, n + 1, published)
     back = 10 + CONFIG["rules"]["silence"]["silentSeconds"]
-    arrive(back, 100, published)
+    arrive_at(back, back + 1, published)
     assert written == []  # it waits for the missing seconds first
 
-    arrive(back + 1, 100 + WAIT, published)
+    arrive_at(back + 1, back + 1 + WAIT, published)
 
     assert opened(published) == [("silence", MS + 10_000)]
     assert [(e["event"], e["sensorId"], e.get("closedAt")) for e in written] == [
         ("open", "engine-1", None),
         ("close", "engine-1", MS + back * 1000),
     ]
-    arrive(back, 200, published)  # redelivered
+    arrive_at(back, 200, published)  # redelivered
     assert len(written) == 2
+
+
+def test_seconds_skipped_while_the_queue_is_behind_are_not_silence(fake, arrive_at):
+    # After an outage the backlog comes in order, one second of flight a second, but
+    # second 100 comes first. It has waited long enough while seconds are still queued.
+    valkey, written = fake
+    published = []
+    arrive_at(100, 150, published)
+    for n in range(WAIT + 1):
+        arrive_at(n, 150 + n, published)
+
+    assert cursor(valkey) == SECOND + 101  # seconds 41 to 99 were given up
+    assert written == published == []
 
 
 # Integration: real Valkey and DynamoDB Local.
@@ -1101,7 +1127,7 @@ def test_a_message_redriven_after_its_state_expired_raises_no_second_alert(
 
 
 @pytest.mark.integration
-def test_the_keys_an_engines_flight_leaves_take_about_7350_bytes(alerts_table):
+def test_the_keys_an_engines_flight_leaves_take_about_7400_bytes(alerts_table):
     """If this grows, so does the memory a flight takes, and fewer engines fit than ADR
     0001 says. Counts the keys alone, so no client's buffer can change it."""
     rng, messages = random.Random(1), [batch(n) for n in range(12)]
@@ -1118,7 +1144,7 @@ def test_the_keys_an_engines_flight_leaves_take_about_7350_bytes(alerts_table):
     keys = {*valkey.keys("*")} - {alerts.HEARD.encode()}
     assert len(keys) == 28  # 26 rule states, the cursor and the phase start
     size = sum(valkey.memory_usage(key, samples=0) for key in keys)
-    assert size == pytest.approx(7350, rel=0.05)
+    assert size == pytest.approx(7400, rel=0.05)
 
 
 @pytest.mark.integration

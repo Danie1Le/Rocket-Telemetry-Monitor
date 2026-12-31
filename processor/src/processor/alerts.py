@@ -123,7 +123,7 @@ def detect(message: dict) -> dict[str, list[dict]]:
     """
     config = load_sensors()
     flight_id, phase, second = message["flightId"], message["phase"], message["second"]
-    phase_key, runs = f"phase:{flight_id}", []
+    phase_key, runs, now = f"phase:{flight_id}", [], int(time.time())
     for sensor_type in config["sensorTypes"]:
         sensor_id = f"{message['engineId']}.{sensor_type}"
         readings = message["readings"].get(sensor_id, [])
@@ -148,7 +148,7 @@ def detect(message: dict) -> dict[str, list[dict]]:
         for run, state in zip(runs, states, strict=True):
             key, rule, sensor_id, readings, corrupt = run
             ctx = rules.Context(
-                flight_id, sensor_id, phase, second - start, second, corrupt
+                flight_id, sensor_id, phase, second - start, second, corrupt, now
             )
             changed[key] = _step(rule, config, readings, ctx, state)
             if events := changed[key]["pending"]:
@@ -348,7 +348,7 @@ def _check_engine(engine: str, now: int, reached: int, publish) -> None:
             return
         flight_id, engine_id = engine.split(":")
         key = _silence_key(flight_id, engine_id)
-        ctx = rules.Context(flight_id, engine_id, "", 0, reached, 0)
+        ctx = rules.Context(flight_id, engine_id, "", 0, reached, 0, now)
 
         def run(states):
             if not states[0]:  # expired, so nothing says when the engine last sent
