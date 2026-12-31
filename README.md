@@ -226,7 +226,7 @@ The two integration suites use Testcontainers: they need Docker, but not `docker
 
 ## Limitations
 
-- **Some silent engines raise no Alert.** An engine that sends nothing for 40 seconds in mid-Flight raises one ([ADR 0003](docs/adr/0003-silent-engines-are-found-by-the-poll-loop.md)). Not covered are a shorter silence, one in the last 40 seconds of a Flight, an engine that never sent anything, and any engine while the queue never catches up.
+- **Some silent engines raise no Alert.** An engine that sends nothing for 40 seconds in mid-Flight raises one ([ADR 0003](docs/adr/0003-silent-engines-are-found-by-the-poll-loop.md)). Not covered are a shorter silence, one in the last 40 seconds of a Flight, an engine that never sent anything, one that was silent and is back before the processor has caught up after an outage, and any engine while the queue never catches up.
 - **An Alert can stay open.** An engine that has gone silent sends nothing that could close its Sensors' open Alerts. An Alert still open when its Flight ends stays open too.
 - **A lost Batch delays Alerts.** Rules check an engine's Batches in order. If one is lost, the later ones wait up to about 40 seconds for it, and so do their Alerts.
 - **Very late Readings raise no Alerts.** Readings that reach the processor more than about 6 hours late, as after a long outage, are stored but not checked.

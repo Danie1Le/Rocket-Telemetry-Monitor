@@ -12,9 +12,9 @@ From the processor's side, an engine whose batches are late looks like one that 
 
 One more rule, `silence`, raises one critical alert per engine that sends no batch for `silentSeconds` (sensors.yaml, 40 s) in mid-flight. `sensorId` holds the engine's id, because no single sensor is at fault. 40 s is the wait the reorder buffer gives a missing second, for the same reason: a dead processor's batches come back within it.
 
-- The rule's state is the second and phase of the engine's last batch. The alert depends only on that and the config: it opens at the first missing second, with the last batch's phase. The engine's next batch closes it, at that batch's second.
+- The rule's state is the second and phase of the engine's last batch, and the clock time it was recorded. The alert depends only on the second, the phase and the config: it opens at the first missing second, with the last batch's phase. The engine's next batch closes it, at that batch's second.
 - It opens only if all 40 s lie before the flight's planned end (its start plus the phases' durations). A flight that ends, or whose last batches are lost, raises nothing.
-- The rule runs on every batch with the others, in the same read and save. If the engine is back before anything noticed, that batch opens the alert and closes it at once.
+- The rule runs on every batch with the others, in the same read and save. If the engine is back before anything noticed, that batch opens the alert and closes it at once. It does so only if the batch before the gap was also recorded 40 s ago or longer by the clock. If it was recorded just now, the queue is behind: the drain gave up seconds that may still be on it.
 - The poll loop asks for the engines that send nothing. A sorted set, `heard`, holds each engine by the clock time its last batch was recorded. One call per poll finds those past 40 s. Each is then checked under its drain lock, and its alert goes through the same steps as any other: save the state with the event, write, email, clear. A crash or a second processor therefore opens it once. The engine then leaves the set until its next batch.
 
 The loop opens an alert only if all of this holds:
@@ -31,16 +31,19 @@ The loop opens an alert only if all of this holds:
 - A batch costs no extra call. A poll costs one, and about ten more for each engine past the limit.
 - After a silence, the reorder buffer holds the first new batch for up to 40 s, because it waits for the missing seconds. So the close appears that much later. `closedAt` is still the batch's second.
 - When ingest or the whole vehicle stops, every engine in mid-flight raises its own alert and email.
+- A silence that was over before the rules reached it, while they catch up after an outage, raises nothing. It cannot be told from batches that are still on the queue.
 - An engine that never sent a batch, a silence that reaches into the flight's last 40 s, and one that starts while Valkey's state is lost raise nothing. Neither does any engine while every receive is full or processors keep failing or restarting.
 - The set keeps an engine until it is checked. It holds about one small entry per engine in flight.
 
 An alert can still open for an engine that did send, in these cases. The next batch the rules get closes it.
 
-- The engine was away for just under 40 s and its first batch back is a few seconds late. In 2,800 simulated flights with up to 3 processors, half of them with processors dying, this was the only case (42 alerts, each after exactly 39 s, all in the half where batches arrived up to 4 s late).
+- The engine was away for a little less than 40 s and its first batch back is late by the rest. In 2,800 simulated flights with up to 3 processors, half of them with processors dying, this was the only case: 8 alerts for engines away 38 or 39 s, all in the half where batches arrived up to 4 s late.
+- The processors' clocks differ. The one that checks compares its own clock with the time another one recorded, so both 40 s waits are shorter by the difference. With a checker 5 s ahead, an engine that was away for 35 s raises an alert that says 40 s.
 - Two processors in a row die with the same batch, and nothing the engine sent later has arrived. It comes back after 60 s.
-- A processor dies with a batch that had already waited more than about 10 s in the queue, or another processor takes more than about 20 s to store it. Again, only if nothing later has arrived.
+- A batch reaches the buffer more than 40 s after the one before it was recorded, and nothing later has arrived. A dead processor's batch comes back after 30 s, so it must also have waited about 10 s in the queue. Storing takes up to about 19 s, so for a slow processor it must have waited about 20 s.
 - Another processor could not store a batch and left it for redelivery. This loop does not know that, and the batch may take longer than 40 s to come back.
 - After an outage, the backlog takes longer than 40 s, and the queue delivers other engines' batches 40 s of flight ahead of this one's.
+- The queue is behind, one batch of the engine came long before its turn, and then none of its batches was recorded for 40 s, for example because every processor was down again.
 
 ## Alternatives considered
 
