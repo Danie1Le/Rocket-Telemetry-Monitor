@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 import pytest
+from conftest import Crash
 from jsonschema import ValidationError
 from redis.exceptions import LockNotOwnedError
 
@@ -51,13 +52,16 @@ def batch(n, spike=(), missing=(), corrupt=(), flight_id=FLIGHT_ID) -> dict:
 
 class FakeValkey:
     """One process, so a transaction never conflicts. Like Valkey, a hash or set with no
-    member is gone."""
+    member is gone. The integration tests cover conflicts and the script itself."""
 
     def __init__(self):
         self.data, self.locks = {}, {}
 
-    def transaction(self, apply, key, **kwargs):
+    def transaction(self, apply, *keys, **kwargs):
         return apply(self)
+
+    def mget(self, keys):
+        return [self.data.get(key) for key in keys]
 
     def get(self, key):
         return self.data.get(key)
@@ -88,9 +92,9 @@ class FakeValkey:
 
     def hdel(self, key, *fields):
         for field in fields:
-            self.data[key].pop(str(field).encode())
-        if not self.data[key]:
-            del self.data[key]
+            self.data.get(key, {}).pop(str(field).encode(), None)
+        if not self.data.get(key):
+            self.data.pop(key, None)
 
     def sadd(self, key, member):
         self.data.setdefault(key, set()).add(member.encode())
@@ -102,6 +106,15 @@ class FakeValkey:
         self.data.get(key, set()).discard(member.encode())
         if not self.data.get(key):
             self.data.pop(key, None)
+
+    def eval(self, script, numkeys, buffer, cursor, buffered, engine, ttl, to, *done):
+        assert (script, numkeys) == (alerts.LEAVE_BUFFER, 3)
+        if to != "":
+            self.set(cursor, max(int(self.get(cursor) or to), to), ttl)
+        self.hdel(buffer, *done)
+        if not self.exists(buffer):
+            self.srem(buffered, engine)
+        return int(self.exists(buffer))
 
     def lock(self, name, timeout, blocking):
         """A lock expires when a test deletes it from `locks`."""
@@ -683,24 +696,25 @@ def test_an_engine_another_processor_drains_is_left_to_it(fake):
     assert opened(published) == SPIKE_OPENS
 
 
-def test_a_drainer_whose_lock_expired_never_moves_the_cursor_back(fake, monkeypatch):
+def test_a_second_that_arrives_during_the_drain_is_not_given_up(fake, monkeypatch):
     valkey, _ = fake
     published, real = [], alerts.detect
     for n in range(10):
         arrive(n, 0, published)
 
-    def slow(message):
+    def meanwhile(message):
         monkeypatch.setattr(alerts, "detect", real)
-        valkey.locks.clear()  # the lock expires while second 10 is recorded
-        arrive(11, 0, published, spike=[11])  # another processor drains 10 and 11
+        alerts.buffer([batch(11, spike=[11])], WAIT)
         return real(message)
 
-    alerts.buffer([batch(10)], 0)
-    monkeypatch.setattr(alerts, "detect", slow)
-    alerts.drain(ENGINE, 0, published.append, unexpected)
+    alerts.buffer([batch(10), batch(12)], 0)
+    monkeypatch.setattr(alerts, "detect", meanwhile)
+    alerts.drain(
+        ENGINE, WAIT, published.append, unexpected
+    )  # 12 has waited long enough
 
     assert opened(published) == SPIKE_11_OPENS
-    assert cursor(valkey) == SECOND + 12
+    assert cursor(valkey) == SECOND + 13
 
 
 # Integration: real Valkey and DynamoDB Local.
@@ -912,6 +926,171 @@ def test_concurrent_updates_of_one_sensor_lose_no_state(alerts_table, monkeypatc
         alerts._valkey().get(f"rule:{FLIGHT_ID}:engine-1.chamber_temp:threshold")
     )
     assert state["lastTs"] == MS + 11_900
+
+
+def for_engine_2(message) -> dict:
+    return json.loads(json.dumps(message).replace("engine-1", "engine-2"))
+
+
+@pytest.fixture
+def between_read_and_save(monkeypatch):
+    """Call with a function: it runs once, after the next Batch's state is read and before
+    it is saved. Returns the seconds the Rules then ran on, one per attempt."""
+    real = alerts.VALUE_RULES["threshold"]
+
+    def arrange(write) -> list[int]:
+        attempts, waiting = [], [write]
+
+        def racing(config, state, readings, ctx):
+            if ctx.sensor_id == "engine-1.chamber_temp":
+                attempts.append(ctx.second - SECOND)
+                if waiting:
+                    waiting.pop()()
+            return real(config, state, readings, ctx)
+
+        monkeypatch.setitem(alerts.VALUE_RULES, "threshold", racing)
+        return attempts
+
+    return arrange
+
+
+@pytest.mark.integration
+def test_the_rules_rerun_if_another_processor_saved_the_sensors_state(
+    alerts_table, between_read_and_save
+):
+    for n in range(10):
+        alerts.record(batch(n))
+    published = []
+    attempts = between_read_and_save(
+        lambda: alerts.record(batch(10, spike=[10, 11]), published.append)
+    )
+
+    alerts.record(batch(11, spike=[10, 11]), published.append)
+
+    assert attempts == [11, 10, 11]
+    assert opened(published) == SPIKE_OPENS  # second 11 saw them open
+
+
+@pytest.mark.integration
+def test_the_rules_rerun_if_another_engine_moved_the_phase_start(
+    alerts_table, between_read_and_save
+):
+    earlier = for_engine_2(batch(0))
+    attempts = between_read_and_save(lambda: alerts.record(earlier))
+    published = []
+
+    alerts.record(batch(5, spike=[5]), published.append)
+
+    assert attempts == [5, 5]
+    assert opened(published) == [("threshold", MS + 5000)]  # 5 s of grace are over
+    starts = json.loads(alerts._valkey().get(f"phase:{FLIGHT_ID}"))
+    assert starts == {"ascent": SECOND}
+
+
+@pytest.mark.integration
+def test_engines_of_one_flight_do_not_make_each_others_rules_rerun(
+    alerts_table, between_read_and_save
+):
+    alerts.record(batch(0))
+    other = for_engine_2(batch(1))
+    attempts = between_read_and_save(lambda: alerts.record(other))
+
+    alerts.record(batch(1))
+
+    assert attempts == [1]
+
+
+@pytest.mark.integration
+def test_a_drainer_whose_lock_expired_never_moves_the_cursor_back(
+    alerts_table, monkeypatch
+):
+    valkey = alerts._valkey()
+    published, real = [], alerts.detect
+    for n in range(10):
+        arrive(n, 0, published)
+
+    def slow(message):
+        monkeypatch.setattr(alerts, "detect", real)
+        valkey.delete(f"drain:{ENGINE}")  # it expires while second 10 is recorded
+        arrive(11, 0, published, spike=[11])  # another processor drains 10 and 11
+        alerts.buffer([batch(13)], 0)  # behind a gap
+        return real(message)
+
+    alerts.buffer([batch(10)], 0)
+    monkeypatch.setattr(alerts, "detect", slow)
+    with pytest.raises(LockNotOwnedError):
+        alerts.drain(ENGINE, 0, published.append, unexpected)
+
+    assert opened(published) == SPIKE_11_OPENS
+    assert int(valkey.get(f"cursor:{ENGINE}")) == SECOND + 12
+    assert valkey.hkeys(f"buffer:{ENGINE}") == [str(SECOND + 13).encode()]
+    assert valkey.smembers(alerts.BUFFERED) == {ENGINE.encode()}
+
+
+@pytest.mark.integration
+def test_an_in_order_batch_without_alerts_takes_nine_valkey_calls(network_calls):
+    arrive(0, 0, [])  # loads the lock's scripts
+    for n, missing in [(1, []), (2, ["fuel_flow", "vibration"])]:
+        alerts.buffer([batch(n, missing=missing)], 0)
+        network_calls.clear()
+
+        alerts.drain_all(0, unexpected, unexpected)
+
+        assert network_calls == {"valkey": 9}
+    assert alerts._valkey().keys("buffer*") == []
+
+
+@pytest.mark.integration
+def test_catching_up_takes_five_valkey_calls_a_batch(network_calls):
+    arrive(0, 0, [])
+    alerts.buffer([batch(n) for n in range(1, 21)], 0)
+    network_calls.clear()
+
+    alerts.drain_all(0, unexpected, unexpected)
+
+    # The buffer is read once. The first batch needs no renewal of the lock.
+    assert network_calls == {"valkey": 4 + 20 * 5}
+    assert int(alerts._valkey().get(f"cursor:{ENGINE}")) == SECOND + 21
+
+
+@pytest.mark.integration
+def test_a_crash_between_any_two_calls_loses_no_alert_and_opens_none_twice(
+    network_calls, alerts_table
+):
+    crashes, crashed = 0, True
+    while crashed:
+        flight_id = f"{FLIGHT_ID[:-4]}{crashes:04x}"
+        messages, published = spike_flight(flight_id), []
+
+        def publish(event, published=published):
+            network_calls.count("publish")
+            published.append(event)
+
+        alerts.buffer(messages[:10], 0)
+        alerts.drain_all(0, unexpected, unexpected)
+        alerts.buffer(messages[10:], 0)
+        network_calls.clear()
+        network_calls.crash_after = crashes
+        try:
+            alerts.drain_all(0, publish, unexpected)
+            crashed = False
+        except Crash:
+            crashes += 1
+        network_calls.crash_after = None
+        alerts._valkey.cache_clear()  # a restarted process has its own connections
+        valkey = alerts._valkey()
+        valkey.delete(f"drain:{flight_id}:engine-1")  # it expires
+
+        alerts.drain_all(0, publish, unexpected)
+
+        items = [i for i in stored(alerts_table) if i["flightId"] == flight_id]
+        assert without_detail(items) == expected_spike_alerts(flight_id)
+        assert {*opened(published)} == {*SPIKE_OPENS}
+        # Emails are at least once: a crash before the event is cleared repeats that one.
+        assert len(published) <= 2 + crashed
+        assert int(valkey.get(f"cursor:{flight_id}:engine-1")) == SECOND + 16
+        assert valkey.keys("buffer*") == []
+    assert crashes > 40
 
 
 @pytest.mark.integration

@@ -252,15 +252,31 @@ def queues(_elasticmq, alerts_table, emails):
         _elasticmq.sqs.purge_queue(QueueUrl=url)
 
 
+class Crash(BaseException):
+    """The process dies here: no `except Exception` runs."""
+
+
+class NetworkCalls(Counter):
+    """Calls by name. Once there are `crash_after` of them, every further one fails unsent,
+    as if the process had died: what its cleanup would send does not arrive either."""
+
+    crash_after = None
+
+    def count(self, name):
+        if self.total() == self.crash_after:
+            raise Crash
+        self[name] += 1
+
+
 @pytest.fixture
 def network_calls(queues, table, monkeypatch):
     """Counts what really leaves the process, by name: every SQS and DynamoDB request as
     botocore sends it (`sqs.ReceiveMessage`), a retry included, and every packet to Valkey
     (`valkey`), where a pipeline is one."""
-    calls = Counter()
+    calls = NetworkCalls()
 
     def count_request(event_name, **kwargs):
-        calls[event_name.removeprefix("before-send.")] += 1
+        calls.count(event_name.removeprefix("before-send."))
 
     clients = [queues.sqs, readings._table().meta.client, alerts._table().meta.client]
     for client in clients:
@@ -270,7 +286,7 @@ def network_calls(queues, table, monkeypatch):
     real_send = redis.connection.AbstractConnection.send_packed_command
 
     def count_packet(*args, **kwargs):
-        calls["valkey"] += 1
+        calls.count("valkey")
         return real_send(*args, **kwargs)
 
     monkeypatch.setattr(
