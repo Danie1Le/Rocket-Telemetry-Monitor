@@ -45,8 +45,13 @@ rules:
   flatline:                             # value unchanged although noise > 0
     graceSeconds: 5
     unchangedSeconds: 5
+  # A whole engine sends no batch for this long in mid-flight. At least
+  # reorderWaitSeconds, for the same reason: a crashed processor's batches come back
+  # after the 30 s visibility timeout.
+  silence: { silentSeconds: 40 }
 
-# Minimum gap between critical-alert emails for one sensor. 600 s outlasts a ~3 min
+# Minimum gap between critical-alert emails for one sensor, or for one silent engine.
+# 600 s outlasts a ~3 min
 # flight, so a fault episode emails once per sensor. Under continuous faults that is up to
 # 4,320 emails/month per sensor; the 1,000/month budget assumes faults are
 # occasional (demo use).

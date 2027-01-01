@@ -79,7 +79,8 @@ describe("a Fault from a link", () => {
 
   it.each(FAULT_BUTTONS)("%s early in ascent raises the same Alerts, as soon, as one long after every Rule's grace", (button) => {
     const late = 100;
-    expect(late - ASCENT).toBeGreaterThan(Math.max(...Object.values(sensors.rules).map((r) => r.graceSeconds)));
+    // silence has no grace, and the Demo does not run it.
+    expect(late - ASCENT).toBeGreaterThan(Math.max(...Object.values(sensors.rules).map((r) => r.graceSeconds ?? 0)));
     const alerts = added(button, LINK_FAULT_START);
     expect(alerts.length).toBeGreaterThan(0);
     expect(alerts).toEqual(added(button, late));

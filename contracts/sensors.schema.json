@@ -32,7 +32,7 @@
     },
     "idleSecondsBetweenFlights": { "$ref": "#/$defs/seconds" },
     "alertCooldownSeconds": {
-      "description": "Minimum gap between critical-alert emails for one sensor.",
+      "description": "Minimum gap between critical-alert emails for one sensor, or for one silent engine.",
       "$ref": "#/$defs/positiveSeconds"
     },
     "reorderWaitSeconds": {
@@ -41,7 +41,7 @@
     },
     "rules": {
       "type": "object",
-      "required": ["threshold", "rate_of_change", "drift", "dropout", "flatline"],
+      "required": ["threshold", "rate_of_change", "drift", "dropout", "flatline", "silence"],
       "additionalProperties": false,
       "properties": {
         "threshold": { "$ref": "#/$defs/limitRule" },
@@ -72,6 +72,17 @@
           "properties": {
             "graceSeconds": { "$ref": "#/$defs/seconds" },
             "unchangedSeconds": { "$ref": "#/$defs/positiveSeconds" }
+          }
+        },
+        "silence": {
+          "type": "object",
+          "required": ["silentSeconds"],
+          "additionalProperties": false,
+          "properties": {
+            "silentSeconds": {
+              "description": "How long a whole engine must send no batch, in mid-flight. Must outlast the SQS visibility timeout.",
+              "$ref": "#/$defs/positiveSeconds"
+            }
           }
         }
       }

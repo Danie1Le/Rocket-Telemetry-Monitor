@@ -58,7 +58,7 @@ class AlertsController {
     }
   }
 
-  // Alert items hold only strings, numbers and a null peakValue (dropout).
+  // Alert items hold only strings, numbers and a null peakValue (dropout, silence).
   private static Map<String, Object> plain(Map<String, AttributeValue> item) {
     var out = new HashMap<String, Object>();
     item.forEach((k, v) -> {
