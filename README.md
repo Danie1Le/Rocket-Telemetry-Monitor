@@ -228,7 +228,6 @@ The two integration suites use Testcontainers: they need Docker, but not `docker
 - **A lost Batch delays Alerts.** Rules check an engine's Batches in order. If one is lost, the later ones wait up to about 40 seconds for it, and so do their Alerts.
 - **One problem can raise several Alerts.** An Alert closes when the Readings return to normal, so a problem that comes and goes can open a new one.
 - **Few Alerts are emailed.** Only critical ones are (`chamber_temp` and `tank_pressure`), and only when they open, not when they close. After an email, the same Sensor sends no other for 10 minutes, whatever the Rule or Flight. Locally, no email is sent at all.
-- **Stored Readings do not keep Flights apart.** The `readings` table is keyed by Sensor and second, without the Flight. If two Flights of the same engine run at once, each second keeps only the Readings that arrive first. The Rules still check both Flights.
 
 ## More
 

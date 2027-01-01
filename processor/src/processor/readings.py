@@ -60,6 +60,7 @@ def to_items(message: dict, now: int) -> list[dict]:
                 )
     items = [
         {
+            "flightSensor": f"{message['flightId']}#{sensor_id}",
             "sensorId": sensor_id,
             "second": second,
             "offsets": [r["ts"] - second * 1000 for r in readings],
@@ -83,7 +84,7 @@ def store(message: dict, now: int) -> None:
         try:
             _table().put_item(
                 Item=to_dynamo(item),
-                ConditionExpression="attribute_not_exists(sensorId)",
+                ConditionExpression="attribute_not_exists(flightSensor)",
             )
         except ClientError as e:
             if e.response["Error"]["Code"] != "ConditionalCheckFailedException":

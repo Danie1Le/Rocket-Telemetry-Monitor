@@ -68,7 +68,7 @@ def _dynamodb(aws_env):
 def _readings_table(_dynamodb, aws_env):
     aws_env.setenv("READINGS_TABLE", "readings")
     readings._table.cache_clear()
-    _create_table("readings", ("sensorId", "S"), ("second", "N"))
+    _create_table("readings", ("flightSensor", "S"), ("second", "N"))
     yield readings._table()
     readings._table.cache_clear()
 
@@ -77,7 +77,7 @@ def _readings_table(_dynamodb, aws_env):
 def table(_readings_table):
     """The `readings` table, emptied after each test."""
     yield _readings_table
-    _empty(_readings_table, "sensorId", "second")
+    _empty(_readings_table, "flightSensor", "second")
 
 
 @pytest.fixture(scope="session")

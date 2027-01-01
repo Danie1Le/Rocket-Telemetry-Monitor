@@ -42,7 +42,7 @@ def run(
     posted while no flight is running (the idle gap) is lost.
 
     engine_offset is added to every engine number, faults' included, so simulators running
-    at once can fly different engines: stored readings are keyed by sensor and second only.
+    at once can fly different engines.
     """
 
     def moved(fault):

@@ -1,11 +1,17 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Readings item",
-  "description": "One item of the DynamoDB `readings` table: one sensor's readings for one second. Partition key `sensorId`, sort key `second`. Written by the processor as a conditional put, so a duplicate delivery changes nothing. `offsets[i]` is the millisecond offset (0-999) from `second` of `values[i]`; the arrays are parallel and in message order. Stored as arrays rather than one item per reading to stay near 1 WCU per item.",
+  "description": "One item of the DynamoDB `readings` table: one sensor's readings for one second of a flight. Partition key `flightSensor`, sort key `second`. Written by the processor as a conditional put, so a duplicate delivery changes nothing. `offsets[i]` is the millisecond offset (0-999) from `second` of `values[i]`; the arrays are parallel and in message order. Stored as arrays rather than one item per reading to stay near 1 WCU per item.",
   "type": "object",
-  "required": ["sensorId", "second", "offsets", "values", "unit", "phase", "flightId", "ttl"],
+  "required": ["flightSensor", "sensorId", "second", "offsets", "values", "unit", "phase", "flightId", "ttl"],
   "additionalProperties": false,
   "properties": {
+    "flightSensor": {
+      "description": "Partition key: <flightId>#<sensorId>, so two flights of one engine never share an item. DynamoDB allows a partition key 2048 bytes.",
+      "type": "string",
+      "pattern": "^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{4,}#engine-[1-9][0-9]*\\.[a-z_]+$",
+      "maxLength": 2048
+    },
     "sensorId": { "$ref": "common.schema.json#/$defs/sensorId" },
     "second": { "$ref": "common.schema.json#/$defs/epochSecond" },
     "offsets": {
