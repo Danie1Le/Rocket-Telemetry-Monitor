@@ -63,17 +63,17 @@ flowchart LR
 
 Measured on a local kind cluster, and once with real AWS queues and tables (last bullet). [RESULTS.md](RESULTS.md) has the hardware, commands and raw output.
 
-- [1,500 readings/s sustained for 10 minutes](RESULTS.md#throughput), with a [9.13 ms p95 ingest latency](RESULTS.md#p95).
-- [Ramp: no failures up to 2,000 readings/s](RESULTS.md#ramp) in 2-minute steps. A 10-minute run at that rate failed (see the [attempts](RESULTS.md#sustained-attempts)).
-- In two ramps, KEDA added a processor replica [21.6 s and 102.3 s after the queue passed its target](RESULTS.md#scale-up), and [drained back to one in 44.6 s and 56.9 s](RESULTS.md#scale-down). In the second ramp the queue crossed the target briefly and fell back first; from its next crossing, scale-up took 22.7 s.
-- Alerts appear in `GET /alerts` [2.3 s (dropout)](RESULTS.md#detect-dropout), [5.4 s (stuck)](RESULTS.md#detect-stuck) and [11.5 s (drift)](RESULTS.md#detect-drift) after the fault starts. These are medians of 10 runs, understated by up to about 1 s ([see the note](RESULTS.md#appeared)).
-- [No lost or extra readings or alerts](RESULTS.md#chaos) with 29 processor pods force-deleted during a 5-minute load.
-- [100% statement coverage of the anomaly rules](RESULTS.md#coverage-rules), and [99% of processor statements and 97% of ingest instructions](RESULTS.md#coverage).
-- [On AWS](RESULTS.md#aws-throughput), with real SQS, DynamoDB and SNS and the services still on kind, 150 readings/s (3 batches/s, under the 200 readings/s limit of the 20 WCU table) were accepted with no failures and no throttling. The queue was not flat, though ([see the note](RESULTS.md#aws-note)).
+- [4,000 readings/s sustained for 10 minutes](RESULTS.md#batched-throughput), with a 5.79 ms p95 ingest latency.
+- In a [2-minute step at that rate](RESULTS.md#batched-ramp), the older code's queue reached 7,933 and 7,360 messages and was still growing when the load stopped. With PRs #83 to #88, mainly batched calls in the processor, it peaked at 1,016 and 1,270 and emptied during the load. In the 10-minute run it peaked at 1,808.
+- Before the batching, in two ramps, KEDA added a processor replica [21.6 s and 102.3 s after the queue passed its target](RESULTS.md#scale-up), and [drained back to one in 44.6 s and 56.9 s](RESULTS.md#scale-down). In the second ramp the queue crossed the target briefly and fell back first; from its next crossing, scale-up took 22.7 s.
+- Before the batching, alerts appeared in `GET /alerts` [2.3 s (dropout)](RESULTS.md#detect-dropout), [5.4 s (stuck)](RESULTS.md#detect-stuck) and [11.5 s (drift)](RESULTS.md#detect-drift) after the fault starts. These are medians of 10 runs, understated by up to about 1 s ([see the note](RESULTS.md#appeared)).
+- [No lost or extra readings or alerts](RESULTS.md#batched-chaos) with 29 processor pods force-deleted during a 5-minute load.
+- [100% statement coverage of the anomaly rules](RESULTS.md#coverage-rules), and [99% of processor statements and 97% of ingest instructions](RESULTS.md#coverage), on 2026-11-10.
+- [On AWS](RESULTS.md#aws-throughput), also before the batching, with real SQS, DynamoDB and SNS and the services still on kind, 150 readings/s (3 batches/s, under the 200 readings/s limit of the 20 WCU table) were accepted with no failures and no throttling. The queue was not flat, though ([see the note](RESULTS.md#aws-note)).
 
 ### Results in pictures
 
-[scripts/plot_results.py](scripts/plot_results.py) draws these charts from the raw files in `results/` (`uv run scripts/plot_results.py`).
+[scripts/plot_results.py](scripts/plot_results.py) draws these charts from the raw files in `results/` (`uv run scripts/plot_results.py`). All of them are from before the batching.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/kind-scaling-dark.svg">

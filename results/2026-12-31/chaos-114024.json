@@ -1,0 +1,722 @@
+{
+  "script": "sustained.js",
+  "env": {
+    "FLIGHT_ID": "20261231T114024Z-141b",
+    "RATE": "10",
+    "DURATION": "300s",
+    "SPIKE_AT": "20"
+  },
+  "k6": "grafana/k6:2.3.0",
+  "k6Exit": 0,
+  "start": 1798717231.1828754,
+  "loadEnd": 1798717541.7941396,
+  "timeline": [
+    {
+      "t": 1798717234.9578795,
+      "queue": 0,
+      "dlq": 0,
+      "desired": 1,
+      "ready": 1
+    },
+    {
+      "t": 1798717239.7738442,
+      "queue": 1,
+      "dlq": 0,
+      "desired": 1,
+      "ready": 1
+    },
+    {
+      "t": 1798717257.5849354,
+      "queue": 173,
+      "dlq": 0,
+      "desired": 1,
+      "ready": 0
+    },
+    {
+      "t": 1798717262.336488,
+      "queue": 166,
+      "dlq": 0,
+      "desired": 2,
+      "ready": 0
+    },
+    {
+      "t": 1798717270.8874133,
+      "queue": 209,
+      "dlq": 0,
+      "desired": 2,
+      "ready": 0
+    },
+    {
+      "t": 1798717276.4333563,
+      "queue": 89,
+      "dlq": 0,
+      "desired": 2,
+      "ready": 0
+    },
+    {
+      "t": 1798717281.0964408,
+      "queue": 86,
+      "dlq": 0,
+      "desired": 2,
+      "ready": 0
+    },
+    {
+      "t": 1798717285.6613085,
+      "queue": 1,
+      "dlq": 0,
+      "desired": 2,
+      "ready": 1
+    },
+    {
+      "t": 1798717290.6329935,
+      "queue": 1,
+      "dlq": 0,
+      "desired": 2,
+      "ready": 1
+    },
+    {
+      "t": 1798717295.210655,
+      "queue": 0,
+      "dlq": 0,
+      "desired": 2,
+      "ready": 1
+    },
+    {
+      "t": 1798717299.7475843,
+      "queue": 0,
+      "dlq": 0,
+      "desired": 2,
+      "ready": 1
+    },
+    {
+      "t": 1798717308.6585262,
+      "queue": 1,
+      "dlq": 0,
+      "desired": 2,
+      "ready": 1
+    },
+    {
+      "t": 1798717312.8579588,
+      "queue": 1,
+      "dlq": 0,
+      "desired": 2,
+      "ready": 1
+    },
+    {
+      "t": 1798717317.2160592,
+      "queue": 0,
+      "dlq": 0,
+      "desired": 2,
+      "ready": 1
+    },
+    {
+      "t": 1798717321.5548275,
+      "queue": 1,
+      "dlq": 0,
+      "desired": 2,
+      "ready": 1
+    },
+    {
+      "t": 1798717325.8235974,
+      "queue": 0,
+      "dlq": 0,
+      "desired": 2,
+      "ready": 1
+    },
+    {
+      "t": 1798717330.3308148,
+      "queue": 1,
+      "dlq": 0,
+      "desired": 2,
+      "ready": 1
+    },
+    {
+      "t": 1798717339.5384765,
+      "queue": 1,
+      "dlq": 0,
+      "desired": 2,
+      "ready": 1
+    },
+    {
+      "t": 1798717343.5977502,
+      "queue": 1,
+      "dlq": 0,
+      "desired": 1,
+      "ready": 0
+    },
+    {
+      "t": 1798717348.4251747,
+      "queue": 1,
+      "dlq": 0,
+      "desired": 1,
+      "ready": 0
+    },
+    {
+      "t": 1798717352.8292708,
+      "queue": 0,
+      "dlq": 0,
+      "desired": 1,
+      "ready": 0
+    },
+    {
+      "t": 1798717356.921481,
+      "queue": 0,
+      "dlq": 0,
+      "desired": 1,
+      "ready": 0
+    },
+    {
+      "t": 1798717360.83437,
+      "queue": 0,
+      "dlq": 0,
+      "desired": 1,
+      "ready": 0
+    },
+    {
+      "t": 1798717383.9780624,
+      "queue": 59,
+      "dlq": 0,
+      "desired": 1,
+      "ready": 1
+    },
+    {
+      "t": 1798717395.2721612,
+      "queue": 186,
+      "dlq": 0,
+      "desired": 1,
+      "ready": 0
+    },
+    {
+      "t": 1798717407.396849,
+      "queue": 319,
+      "dlq": 0,
+      "desired": 2,
+      "ready": 0
+    },
+    {
+      "t": 1798717412.8046548,
+      "queue": 298,
+      "dlq": 0,
+      "desired": 4,
+      "ready": 0
+    },
+    {
+      "t": 1798717418.1656306,
+      "queue": 167,
+      "dlq": 0,
+      "desired": 4,
+      "ready": 0
+    },
+    {
+      "t": 1798717422.774347,
+      "queue": 0,
+      "dlq": 0,
+      "desired": 4,
+      "ready": 0
+    },
+    {
+      "t": 1798717426.6050472,
+      "queue": 0,
+      "dlq": 0,
+      "desired": 4,
+      "ready": 0
+    },
+    {
+      "t": 1798717430.6248488,
+      "queue": 1,
+      "dlq": 0,
+      "desired": 4,
+      "ready": 0
+    },
+    {
+      "t": 1798717434.3280065,
+      "queue": 0,
+      "dlq": 0,
+      "desired": 4,
+      "ready": 2
+    },
+    {
+      "t": 1798717438.6008096,
+      "queue": 0,
+      "dlq": 0,
+      "desired": 4,
+      "ready": 2
+    },
+    {
+      "t": 1798717442.5458193,
+      "queue": 0,
+      "dlq": 0,
+      "desired": 4,
+      "ready": 2
+    },
+    {
+      "t": 1798717446.4365516,
+      "queue": 0,
+      "dlq": 0,
+      "desired": 4,
+      "ready": 3
+    },
+    {
+      "t": 1798717450.423926,
+      "queue": 1,
+      "dlq": 0,
+      "desired": 4,
+      "ready": 2
+    },
+    {
+      "t": 1798717454.5310972,
+      "queue": 0,
+      "dlq": 0,
+      "desired": 4,
+      "ready": 3
+    },
+    {
+      "t": 1798717458.3932624,
+      "queue": 5,
+      "dlq": 0,
+      "desired": 4,
+      "ready": 3
+    },
+    {
+      "t": 1798717462.1354237,
+      "queue": 1,
+      "dlq": 0,
+      "desired": 4,
+      "ready": 3
+    },
+    {
+      "t": 1798717465.8374517,
+      "queue": 0,
+      "dlq": 0,
+      "desired": 4,
+      "ready": 3
+    },
+    {
+      "t": 1798717471.0056994,
+      "queue": 0,
+      "dlq": 0,
+      "desired": 4,
+      "ready": 3
+    },
+    {
+      "t": 1798717476.4055214,
+      "queue": 1,
+      "dlq": 0,
+      "desired": 1,
+      "ready": 1
+    },
+    {
+      "t": 1798717497.3653119,
+      "queue": 150,
+      "dlq": 0,
+      "desired": 1,
+      "ready": 0
+    },
+    {
+      "t": 1798717514.1329963,
+      "queue": 66,
+      "dlq": 0,
+      "desired": 2,
+      "ready": 0
+    },
+    {
+      "t": 1798717518.3691318,
+      "queue": 0,
+      "dlq": 0,
+      "desired": 2,
+      "ready": 0
+    },
+    {
+      "t": 1798717522.726569,
+      "queue": 0,
+      "dlq": 0,
+      "desired": 2,
+      "ready": 1
+    },
+    {
+      "t": 1798717526.7796886,
+      "queue": 0,
+      "dlq": 0,
+      "desired": 2,
+      "ready": 1
+    },
+    {
+      "t": 1798717531.28967,
+      "queue": 1,
+      "dlq": 0,
+      "desired": 2,
+      "ready": 1
+    },
+    {
+      "t": 1798717536.1635656,
+      "queue": 0,
+      "dlq": 0,
+      "desired": 2,
+      "ready": 1
+    },
+    {
+      "t": 1798717539.8632615,
+      "queue": 0,
+      "dlq": 0,
+      "desired": 2,
+      "ready": 1
+    },
+    {
+      "t": 1798717543.668421,
+      "queue": 0,
+      "dlq": 0,
+      "desired": 2,
+      "ready": 1
+    },
+    {
+      "t": 1798717547.6869504,
+      "queue": 0,
+      "dlq": 0,
+      "desired": 2,
+      "ready": 1
+    },
+    {
+      "t": 1798717551.6260676,
+      "queue": 0,
+      "dlq": 0,
+      "desired": 2,
+      "ready": 1
+    },
+    {
+      "t": 1798717555.395289,
+      "queue": 0,
+      "dlq": 0,
+      "desired": 2,
+      "ready": 1
+    },
+    {
+      "t": 1798717559.168745,
+      "queue": 0,
+      "dlq": 0,
+      "desired": 2,
+      "ready": 2
+    },
+    {
+      "t": 1798717562.8364406,
+      "queue": 0,
+      "dlq": 0,
+      "desired": 1,
+      "ready": 1
+    }
+  ],
+  "environment": {
+    "context": "kind-telemetry",
+    "k6": "docker-on-kind",
+    "baseUrl": "http://telemetry-control-plane:30080",
+    "via": "gateway"
+  },
+  "visibilityTimeout": 5,
+  "kills": [
+    {
+      "t": 1798717241.5438669,
+      "pod": "pod/processor-68bd65f89b-t684d"
+    },
+    {
+      "t": 1798717261.8448024,
+      "pod": "pod/processor-68bd65f89b-l6qj6"
+    },
+    {
+      "t": 1798717272.052495,
+      "pod": "pod/processor-68bd65f89b-sbdnb"
+    },
+    {
+      "t": 1798717282.2656624,
+      "pod": "pod/processor-68bd65f89b-lj5vx"
+    },
+    {
+      "t": 1798717292.4852314,
+      "pod": "pod/processor-68bd65f89b-q9rjg"
+    },
+    {
+      "t": 1798717302.6752303,
+      "pod": "pod/processor-68bd65f89b-25fgn"
+    },
+    {
+      "t": 1798717312.883314,
+      "pod": "pod/processor-68bd65f89b-ntkpn"
+    },
+    {
+      "t": 1798717323.102086,
+      "pod": "pod/processor-68bd65f89b-8p8g2"
+    },
+    {
+      "t": 1798717333.3207736,
+      "pod": "pod/processor-68bd65f89b-dqtdr"
+    },
+    {
+      "t": 1798717343.509133,
+      "pod": "pod/processor-68bd65f89b-plxxw"
+    },
+    {
+      "t": 1798717353.7181544,
+      "pod": "pod/processor-68bd65f89b-htw5x"
+    },
+    {
+      "t": 1798717363.9167435,
+      "pod": "pod/processor-68bd65f89b-tcv4t"
+    },
+    {
+      "t": 1798717374.110935,
+      "pod": "pod/processor-68bd65f89b-lvt64"
+    },
+    {
+      "t": 1798717384.3039212,
+      "pod": "pod/processor-68bd65f89b-cpnhz"
+    },
+    {
+      "t": 1798717394.4911988,
+      "pod": "pod/processor-68bd65f89b-bsvdv"
+    },
+    {
+      "t": 1798717404.6778784,
+      "pod": "pod/processor-68bd65f89b-xsdqs"
+    },
+    {
+      "t": 1798717414.9161887,
+      "pod": "pod/processor-68bd65f89b-fsnz7"
+    },
+    {
+      "t": 1798717425.1181912,
+      "pod": "pod/processor-68bd65f89b-gjq8v"
+    },
+    {
+      "t": 1798717435.3204665,
+      "pod": "pod/processor-68bd65f89b-rm9ps"
+    },
+    {
+      "t": 1798717445.5126073,
+      "pod": "pod/processor-68bd65f89b-nrfx9"
+    },
+    {
+      "t": 1798717455.7123382,
+      "pod": "pod/processor-68bd65f89b-k6kcv"
+    },
+    {
+      "t": 1798717465.9094024,
+      "pod": "pod/processor-68bd65f89b-srvdg"
+    },
+    {
+      "t": 1798717476.0995245,
+      "pod": "pod/processor-68bd65f89b-44fdj"
+    },
+    {
+      "t": 1798717486.2854288,
+      "pod": "pod/processor-68bd65f89b-bcsd6"
+    },
+    {
+      "t": 1798717496.4857342,
+      "pod": "pod/processor-68bd65f89b-l6qnx"
+    },
+    {
+      "t": 1798717506.7380655,
+      "pod": "pod/processor-68bd65f89b-tz2k9"
+    },
+    {
+      "t": 1798717516.9286046,
+      "pod": "pod/processor-68bd65f89b-4nlbv"
+    },
+    {
+      "t": 1798717527.1329055,
+      "pod": "pod/processor-68bd65f89b-94s5f"
+    },
+    {
+      "t": 1798717537.319941,
+      "pod": "pod/processor-68bd65f89b-wc66n"
+    }
+  ],
+  "expected": {
+    "readings": 15005,
+    "alerts": [
+      [
+        "engine-1001.chamber_temp",
+        "rate_of_change"
+      ],
+      [
+        "engine-1001.chamber_temp",
+        "threshold"
+      ],
+      [
+        "engine-1002.chamber_temp",
+        "rate_of_change"
+      ],
+      [
+        "engine-1002.chamber_temp",
+        "threshold"
+      ],
+      [
+        "engine-1003.chamber_temp",
+        "rate_of_change"
+      ],
+      [
+        "engine-1003.chamber_temp",
+        "threshold"
+      ],
+      [
+        "engine-1004.chamber_temp",
+        "rate_of_change"
+      ],
+      [
+        "engine-1004.chamber_temp",
+        "threshold"
+      ],
+      [
+        "engine-1005.chamber_temp",
+        "rate_of_change"
+      ],
+      [
+        "engine-1005.chamber_temp",
+        "threshold"
+      ],
+      [
+        "engine-1006.chamber_temp",
+        "rate_of_change"
+      ],
+      [
+        "engine-1006.chamber_temp",
+        "threshold"
+      ],
+      [
+        "engine-1007.chamber_temp",
+        "rate_of_change"
+      ],
+      [
+        "engine-1007.chamber_temp",
+        "threshold"
+      ],
+      [
+        "engine-1008.chamber_temp",
+        "rate_of_change"
+      ],
+      [
+        "engine-1008.chamber_temp",
+        "threshold"
+      ],
+      [
+        "engine-1009.chamber_temp",
+        "rate_of_change"
+      ],
+      [
+        "engine-1009.chamber_temp",
+        "threshold"
+      ],
+      [
+        "engine-1010.chamber_temp",
+        "rate_of_change"
+      ],
+      [
+        "engine-1010.chamber_temp",
+        "threshold"
+      ]
+    ],
+    "lastSeconds": {
+      "engine-1001": 1798717536,
+      "engine-1002": 1798717536,
+      "engine-1003": 1798717536,
+      "engine-1004": 1798717536,
+      "engine-1005": 1798717536,
+      "engine-1006": 1798717536,
+      "engine-1007": 1798717536,
+      "engine-1008": 1798717536,
+      "engine-1009": 1798717536,
+      "engine-1010": 1798717536
+    },
+    "unsure": 0
+  },
+  "stored": {
+    "readings": 15005,
+    "alerts": [
+      [
+        "engine-1001.chamber_temp",
+        "rate_of_change"
+      ],
+      [
+        "engine-1001.chamber_temp",
+        "threshold"
+      ],
+      [
+        "engine-1002.chamber_temp",
+        "rate_of_change"
+      ],
+      [
+        "engine-1002.chamber_temp",
+        "threshold"
+      ],
+      [
+        "engine-1003.chamber_temp",
+        "rate_of_change"
+      ],
+      [
+        "engine-1003.chamber_temp",
+        "threshold"
+      ],
+      [
+        "engine-1004.chamber_temp",
+        "rate_of_change"
+      ],
+      [
+        "engine-1004.chamber_temp",
+        "threshold"
+      ],
+      [
+        "engine-1005.chamber_temp",
+        "rate_of_change"
+      ],
+      [
+        "engine-1005.chamber_temp",
+        "threshold"
+      ],
+      [
+        "engine-1006.chamber_temp",
+        "rate_of_change"
+      ],
+      [
+        "engine-1006.chamber_temp",
+        "threshold"
+      ],
+      [
+        "engine-1007.chamber_temp",
+        "rate_of_change"
+      ],
+      [
+        "engine-1007.chamber_temp",
+        "threshold"
+      ],
+      [
+        "engine-1008.chamber_temp",
+        "rate_of_change"
+      ],
+      [
+        "engine-1008.chamber_temp",
+        "threshold"
+      ],
+      [
+        "engine-1009.chamber_temp",
+        "rate_of_change"
+      ],
+      [
+        "engine-1009.chamber_temp",
+        "threshold"
+      ],
+      [
+        "engine-1010.chamber_temp",
+        "rate_of_change"
+      ],
+      [
+        "engine-1010.chamber_temp",
+        "threshold"
+      ]
+    ]
+  },
+  "diff": {
+    "missingAlerts": [],
+    "extraAlerts": [],
+    "readingsDelta": 0
+  },
+  "dlqAdded": 0,
+  "passed": true
+}
