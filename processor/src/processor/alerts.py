@@ -12,14 +12,17 @@ Each rule-state key also holds the events its rule raised but that are not yet w
 (`pending`). They are saved with the state in one atomic update and cleared only once
 written (and an open published), so a failed write is retried by the redelivery even though the rule then skips
 the already-seen readings. An alert still open when its flight ends stays open: no
-batch arrives to close it, and v1 has no timers.
+batch arrives to close it.
+
+A silent engine sends no batch to run the rules on, so the poll loop looks for one
+(`check_silence`, docs/adr/0003-silent-engines-are-found-by-the-poll-loop.md).
 """
 
 import json
 import logging
 import os
 import time
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
 from functools import cache, partial
 
@@ -50,17 +53,21 @@ PHASE_TTL_SECONDS = 24 * 60 * 60
 # Renewed between batches, so a drainer that dies frees its engine within this.
 DRAIN_LOCK_SECONDS = 10
 BUFFERED = "buffered"  # set of "<flightId>:<engineId>" whose buffer is not empty
+# sorted set of "<flightId>:<engineId>", by the clock time a batch of it last left the
+# buffer for the rules; `check_silence` takes out an engine it is done with
+HEARD = "heard"
 # What `_leave` does, in one step.
 LEAVE_BUFFER = """
-local buffer, cursor, buffered = unpack(KEYS)
-local engine, ttl, to = unpack(ARGV, 1, 3)
+local buffer, cursor, buffered, heard = unpack(KEYS)
+local engine, ttl, to, now = unpack(ARGV, 1, 4)
 if to ~= '' then
     -- Never back: a drainer whose lock expired mid-record may finish after the next one.
     local at = redis.call('get', cursor)
     if at and tonumber(at) > tonumber(to) then to = at end
     redis.call('set', cursor, to, 'EX', ttl)
 end
-for i = 4, #ARGV do redis.call('hdel', buffer, ARGV[i]) end
+if now ~= '' then redis.call('zadd', heard, now, engine) end
+for i = 5, #ARGV do redis.call('hdel', buffer, ARGV[i]) end
 local left = redis.call('exists', buffer)
 if left == 0 then redis.call('srem', buffered, engine) end
 return left
@@ -127,8 +134,7 @@ def detect(message: dict) -> dict[str, list[dict]]:
             key = f"rule:{flight_id}:{sensor_id}:{name}"
             runs.append((key, rule, sensor_id, readings, corrupt))
     engine_id = message["engineId"]
-    key = f"rule:{flight_id}:{engine_id}:silence"
-    runs.append((key, rules.silence, engine_id, [], 0))
+    runs.append((_silence_key(flight_id, engine_id), rules.silence, engine_id, [], 0))
 
     def run_all(states):
         starts, *states = states
@@ -150,6 +156,10 @@ def detect(message: dict) -> dict[str, list[dict]]:
         return changed, pending
 
     return _update([phase_key, *(key for key, *_ in runs)], run_all)
+
+
+def _silence_key(flight_id: str, engine_id: str) -> str:
+    return f"rule:{flight_id}:{engine_id}:silence"
 
 
 def _step(rule, config, readings, ctx, state):
@@ -174,15 +184,20 @@ def record(message: dict, publish=lambda event: None) -> None:
     left pending, it would fail every later batch of its engine.
     """
     for key, events in detect(message).items():
-        for event in events:
-            try:
-                _write(event)
-            except ValidationError as e:
-                log.error("alert event dropped: %s: %s", e.message, event)
-                continue
-            if event["event"] == "open":
-                publish(event)
-        _update([key], partial(_written, key, events))
+        _deliver(key, events, publish)
+
+
+def _deliver(key: str, events: list[dict], publish) -> None:
+    """Write a rule-state key's pending events, publish the opens, then clear them."""
+    for event in events:
+        try:
+            _write(event)
+        except ValidationError as e:
+            log.error("alert event dropped: %s: %s", e.message, event)
+            continue
+        if event["event"] == "open":
+            publish(event)
+    _update([key], partial(_written, key, events))
 
 
 def buffer(messages: list[dict], now: int) -> None:
@@ -216,10 +231,9 @@ def drain(engine: str, now: int, publish, dead_letter) -> None:
     at once.
     """
     valkey = _valkey()
-    lock = valkey.lock(f"drain:{engine}", timeout=DRAIN_LOCK_SECONDS, blocking=False)
-    if not lock.acquire():
-        return  # its holder, or the next poll, records what is buffered
-    try:
+    with _drain_lock(engine) as lock:
+        if not lock:
+            return  # its holder, or the next poll, records what is buffered
         wait = load_sensors()["reorderWaitSeconds"]
         key = f"buffer:{engine}"
         cursor = valkey.get(f"cursor:{engine}")
@@ -252,7 +266,7 @@ def drain(engine: str, now: int, publish, dead_letter) -> None:
                         max(old),
                     )
                     _leave(engine, done=old)
-            later, done = [s for s in batches if s > second], []
+            later, done, heard = [s for s in batches if s > second], [], ""
             if second in batches:
                 held = batches[second]
                 try:
@@ -262,7 +276,8 @@ def drain(engine: str, now: int, publish, dead_letter) -> None:
                         raise  # the next drain retries it
                     log.exception("%s: second %d dead-lettered", engine, second)
                     dead_letter(held["message"])
-                done = [second]
+                # Not the drain's `now`, which a long drain leaves behind.
+                done, heard = [second], int(time.time())
                 second += 1
             elif later and now - min(batches[s]["at"] for s in later) >= wait:
                 log.warning(
@@ -273,11 +288,22 @@ def drain(engine: str, now: int, publish, dead_letter) -> None:
                 _leave(engine, done=[s for s in batches if s < second])
                 return
             # After the record: a crash in between records the batch again, idempotently.
-            if not _leave(engine, second, done):
+            if not _leave(engine, second, done, heard):
                 return
             # Before every batch but the first, for which the lock is new: raises if it
             # expired and another drainer took over.
             lock.reacquire()
+
+
+@contextmanager
+def _drain_lock(engine: str):
+    """Hold the engine's drain lock, or yield None if another processor has it."""
+    lock = _valkey().lock(f"drain:{engine}", timeout=DRAIN_LOCK_SECONDS, blocking=False)
+    if not lock.acquire():
+        yield None
+        return
+    try:
+        yield lock
     finally:
         with suppress(LockNotOwnedError):  # lost mid-record; keep the real error
             lock.release()
@@ -293,11 +319,60 @@ def drain_all(now: int, publish, dead_letter) -> None:
             log.exception("draining %s failed", engine.decode())
 
 
-def _leave(engine: str, cursor="", done=()) -> bool:
+def check_silence(now: int, reached: int, publish) -> None:
+    """Open the silence alert of every engine that has gone silent in mid-flight.
+
+    That takes two things. By the clock `now`, no batch of the engine was recorded for
+    silentSeconds. And `reached`, the newest second known to have come through the queue,
+    is more than silentSeconds past the engine's last one: a queue that is behind is not
+    silence. The caller decides when it knows enough to ask. A failing engine is logged,
+    stays in HEARD for the next check, and leaves the others checked.
+    """
+    silent = load_sensors()["rules"]["silence"]["silentSeconds"]
+    for engine in _valkey().zrangebyscore(HEARD, "-inf", now - silent):
+        try:
+            _check_engine(engine.decode(), now, reached, publish)
+        except Exception:
+            log.exception("checking %s for silence failed", engine.decode())
+
+
+def _check_engine(engine: str, now: int, reached: int, publish) -> None:
+    config, valkey = load_sensors(), _valkey()
+    silent = config["rules"]["silence"]["silentSeconds"]
+    with _drain_lock(engine) as lock:
+        # Under the lock: another processor may have buffered or recorded a batch since.
+        if not lock or valkey.exists(f"buffer:{engine}"):
+            return
+        heard = valkey.zscore(HEARD, engine)
+        if heard is None or heard > now - silent:
+            return
+        flight_id, engine_id = engine.split(":")
+        key = _silence_key(flight_id, engine_id)
+        ctx = rules.Context(flight_id, engine_id, "", 0, reached, 0, now)
+
+        def run(states):
+            if not states[0]:  # expired, so nothing says when the engine last sent
+                return {}, {}
+            state = _step(rules.silence, config, None, ctx, states[0])
+            return {key: state}, state
+
+        state = _update([key], run)
+        if events := state.get("pending"):
+            _deliver(key, events, publish)
+        # Last, so a crash before it only repeats the check. An alert is open, or none can
+        # open any more: the engine's next batch puts it back.
+        if reached - state.get("lastSecond", 0) > silent:
+            # Raises if the lock expired: another processor may have put it back already.
+            lock.reacquire()
+            valkey.zrem(HEARD, engine)
+
+
+def _leave(engine: str, cursor="", done=(), heard="") -> bool:
     """Drop the `done` seconds from the engine's buffer and move its cursor on, if one is
-    given. An engine left with nothing buffered is forgotten: False."""
-    keys = f"buffer:{engine}", f"cursor:{engine}", BUFFERED
-    args = engine, STATE_TTL_SECONDS, cursor, *done
+    given. `heard` is the clock time now if a batch leaves for the rules. An engine left
+    with nothing buffered is forgotten: False."""
+    keys = f"buffer:{engine}", f"cursor:{engine}", BUFFERED, HEARD
+    args = engine, STATE_TTL_SECONDS, cursor, heard, *done
     return bool(_valkey().eval(LEAVE_BUFFER, len(keys), *keys, *args))
 
 

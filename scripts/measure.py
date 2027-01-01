@@ -22,7 +22,9 @@ command writes its raw output to results/<UTC date>/.
       timeout is cut to CHAOS_VISIBILITY seconds (restored afterwards). Expected: one
       `readings` item per sensor for each distinct (engine, second) batch that ingest
       accepted (202, nothing rejected), and exactly the spike scenario's alerts on each
-      engine that had an accepted spiked batch. Stored items and alerts must equal these,
+      engine that had an accepted spiked batch. A silence alert that begins right after its
+      engine's last accepted batch is left out: it says that the load stopped. Stored items
+      and alerts must equal these,
       and every batch must have been accepted, or the expected counts are unsure. Missing
       and extra readings and alerts are reported separately.
 
@@ -130,7 +132,8 @@ while True:
 # shortcut: one query page (1 MB) of alerts, far more than one flight raises.
 alerts = ddb.Table(os.environ['ALERTS_TABLE']).query(
     KeyConditionExpression=Key('flightId').eq(flight))['Items']
-print(json.dumps({'readings': count, 'alerts': sorted([a['sensorId'], a['rule']] for a in alerts)}))
+print(json.dumps({'readings': count, 'alerts': sorted(
+    [a['sensorId'], a['rule'], int(a['openedAt']) // 1000] for a in alerts)}))
 """
 
 
@@ -689,7 +692,7 @@ def detection(runs: int, scenarios: list[str]) -> int:
 
 def expected(prefix: Path) -> dict:
     """What ingest accepted, from k6's raw output: see `chaos` in the module docstring."""
-    accepted, spiked, unsure = set(), set(), 0
+    accepted, spiked, last, unsure = set(), set(), {}, 0
     with gzip.open(f"{prefix}-k6.json.gz", "rt") as f:
         for line in f:
             point = json.loads(line)
@@ -700,9 +703,11 @@ def expected(prefix: Path) -> dict:
             if not point["data"]["value"]:
                 unsure += 1
                 continue
-            accepted.add((meta["engineId"], meta["second"]))
+            engine, second = meta["engineId"], int(meta["second"])
+            accepted.add((engine, second))
+            last[engine] = max(last.get(engine, 0), second)
             if meta["spike"] == "true":
-                spiked.add(meta["engineId"])
+                spiked.add(engine)
     sensors = len(load_sensors()["sensorTypes"])
     alerts = sorted(
         [f"{engine}.{sensor_id.split('.', 1)[1]}", rule]
@@ -712,9 +717,20 @@ def expected(prefix: Path) -> dict:
     return {
         "readings": len(accepted) * sensors,
         "alerts": alerts,
+        "lastSeconds": last,
         # Not 202, or some reading rejected: ingest may or may not have queued them.
         "unsure": unsure,
     }
+
+
+def under_load(alerts: list, last_seconds: dict) -> list:
+    """[sensorId, rule] of each stored alert, without the silence of an engine that begins
+    one second after its last accepted batch."""
+    return [
+        [sensor, rule]
+        for sensor, rule, opened in alerts
+        if rule != "silence" or opened != last_seconds.get(sensor, 0) + 1
+    ]
 
 
 def chaos(duration: int, rate: int) -> int:
@@ -751,6 +767,7 @@ def chaos(duration: int, rate: int) -> int:
         as_operator(VISIBILITY, visibility)
     want = expected(prefix)
     got = json.loads(as_operator(STORED, record["env"]["FLIGHT_ID"]))
+    got["alerts"] = under_load(got["alerts"], want["lastSeconds"])
     dlq = [s["dlq"] for s in record["timeline"]]
     wanted, stored = (
         Counter(map(tuple, want["alerts"])),

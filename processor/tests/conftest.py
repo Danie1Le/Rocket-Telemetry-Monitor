@@ -12,11 +12,18 @@ from boto3.dynamodb.types import TypeDeserializer
 from testcontainers.core.container import DockerContainer
 from testcontainers.core.wait_strategies import LogMessageWaitStrategy
 
+from processor import __main__ as proc
 from processor import alerts, readings
 
 REPO = Path(__file__).resolve().parents[2]
 ELASTICMQ_CONF = REPO / "local" / "elasticmq.conf"
 VALKEY_MANIFEST = REPO / "k8s" / "base" / "valkey.yaml"
+
+
+@pytest.fixture(autouse=True)
+def _new_loop(monkeypatch):
+    """Each test's poll loop has just started."""
+    monkeypatch.setattr(proc, "watched", None)
 
 
 def _endpoint(container: DockerContainer, port: int) -> str:
