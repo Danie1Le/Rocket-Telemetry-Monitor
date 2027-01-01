@@ -1,4 +1,5 @@
 import json
+import time
 from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
@@ -244,9 +245,19 @@ def emails(_moto):
 
 
 @pytest.fixture
-def queues(_elasticmq, alerts_table, emails):
-    """The queue and its DLQ, purged after each test. The loop also needs alerts_table
-    and a topic for the alert emails."""
+def clock(monkeypatch):
+    """The processor's clock, `ahead` seconds from the real one: a minute after the tests'
+    flights start, because a batch hours old is not checked by the rules."""
+    real = time.time
+    clock = SimpleNamespace(ahead=1794233041 + 60 - real())
+    monkeypatch.setattr(time, "time", lambda: real() + clock.ahead)
+    return clock
+
+
+@pytest.fixture
+def queues(_elasticmq, alerts_table, emails, clock):
+    """The queue and its DLQ, purged after each test. The loop also needs alerts_table,
+    a topic for the alert emails and the time of the flights."""
     yield _elasticmq
     for url in (_elasticmq.url, _elasticmq.dlq):
         _elasticmq.sqs.purge_queue(QueueUrl=url)

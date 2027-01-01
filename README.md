@@ -226,6 +226,7 @@ The two integration suites use Testcontainers: they need Docker, but not `docker
 
 - **A silent engine raises no Alert.** Rules run only when Batches arrive. If an engine stops sending, nothing fires, and an Alert that was open stays open. An Alert still open when its Flight ends stays open too.
 - **A lost Batch delays Alerts.** Rules check an engine's Batches in order. If one is lost, the later ones wait up to about 40 seconds for it, and so do their Alerts.
+- **Very late Readings raise no Alerts.** Readings that reach the processor more than about 6 hours late, as after a long outage, are stored but not checked.
 - **One problem can raise several Alerts.** An Alert closes when the Readings return to normal, so a problem that comes and goes can open a new one.
 - **Few Alerts are emailed.** Only critical ones are (`chamber_temp` and `tank_pressure`), and only when they open, not when they close. After an email, the same Sensor sends no other for 10 minutes, whatever the Rule or Flight. Locally, no email is sent at all.
 

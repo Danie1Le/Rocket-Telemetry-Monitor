@@ -1,4 +1,5 @@
 import json
+import random
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
@@ -55,7 +56,14 @@ class FakeValkey:
     member is gone. The integration tests cover conflicts and the script itself."""
 
     def __init__(self):
-        self.data, self.locks = {}, {}
+        self.data, self.locks, self.seconds_left = {}, {}, {}
+
+    def pass_time(self, seconds):
+        """Drop the keys that expire in the next `seconds`."""
+        for key in self.seconds_left:
+            self.seconds_left[key] -= seconds
+            if self.seconds_left[key] <= 0:
+                self.data.pop(key, None)
 
     def transaction(self, apply, *keys, **kwargs):
         return apply(self)
@@ -71,12 +79,13 @@ class FakeValkey:
 
     def set(self, key, value, ex):
         self.data[key] = value
+        self.expire(key, ex)
 
     def exists(self, key):
         return key in self.data
 
     def expire(self, key, seconds):
-        pass
+        self.seconds_left[key] = seconds
 
     def pipeline(self):
         return self
@@ -717,6 +726,164 @@ def test_a_second_that_arrives_during_the_drain_is_not_given_up(fake, monkeypatc
     assert cursor(valkey) == SECOND + 13
 
 
+# Rule state expires, and a batch may arrive after that.
+
+STATE_LIFE = 6 * 3600
+
+
+def test_state_lives_6_hours_from_its_last_write_and_a_phase_start_a_day(fake):
+    valkey, _ = fake
+    arrive(0, SECOND, [])
+    valkey.pass_time(3600)
+    arrive(1, SECOND + 3600, [])
+    arrive(3, SECOND + 3600, [])  # waits in the buffer for second 2
+    held = set(valkey.data)
+    assert {f"buffer:{ENGINE}", f"cursor:{ENGINE}"} < held
+
+    valkey.pass_time(STATE_LIFE - 1)
+    assert set(valkey.data) == held
+    valkey.pass_time(1)
+    assert set(valkey.data) == {f"phase:{FLIGHT_ID}", alerts.BUFFERED}
+
+    # The engine whose buffer expired is forgotten.
+    alerts.drain_all(SECOND + 3600 + STATE_LIFE, unexpected, unexpected)
+    assert set(valkey.data) == {f"phase:{FLIGHT_ID}"}
+    valkey.pass_time(17 * 3600 - 1)  # a day after second 0, less a second
+    assert set(valkey.data) == {f"phase:{FLIGHT_ID}"}
+
+
+def test_a_batch_redelivered_after_its_state_expired_is_stored_and_not_checked(
+    fake, deliver_at, caplog
+):
+    valkey, _ = fake
+    for n in range(12):
+        deliver_at(n, batch(n, spike=[10, 11]))
+    assert opened(deliver_at.published) == SPIKE_OPENS
+    deliver_at.stored.clear()
+
+    valkey.pass_time(STATE_LIFE)
+    for later in (0, WAIT):
+        deliver_at(11 + STATE_LIFE + later, batch(11, spike=[10, 11]))
+
+    assert opened(deliver_at.published) == SPIKE_OPENS
+    assert len(deliver_at.stored) == len(CONFIG["sensorTypes"])
+    assert set(valkey.data) == {f"phase:{FLIGHT_ID}"}
+    assert f"{ENGINE}: rules skip 1 old batches, seconds {SECOND + 11}" in caplog.text
+
+
+@pytest.mark.parametrize("behind", [0, 5])
+def test_no_delay_of_a_redelivery_raises_an_alert_twice(monkeypatch, behind):
+    """The worst case: each batch is checked as early as the future limit allows, and
+    redelivered to a processor whose clock is `behind`, at any time around the expiry."""
+    monkeypatch.setattr(alerts, "_write", lambda event: True)
+    for delay in range(STATE_LIFE - 600, STATE_LIFE + 600, 20):
+        valkey, published = FakeValkey(), []
+        monkeypatch.setattr(alerts, "_valkey", lambda valkey=valkey: valkey)
+        for n in range(12):
+            arrive(n, SECOND + n - 7, published, spike=[10, 11])
+
+        valkey.pass_time(delay)
+        for later in (0, WAIT):
+            now = SECOND + 11 - 7 + delay + later - behind
+            arrive(11, now, published, spike=[10, 11])
+
+        assert opened(published) == SPIKE_OPENS, delay
+
+
+def test_a_flight_older_than_its_state_is_checked_only_from_the_seconds_young_enough(
+    fake, caplog
+):
+    valkey, _ = fake
+    published = []
+    alerts.buffer([batch(n, spike=[25, 45]) for n in range(50)], 0)
+
+    # Second 30 is 5 h 55 min old: the state's life less a margin.
+    now = SECOND + 30 + 5 * 3600 + 55 * 60
+    alerts.drain_all(now, published.append, unexpected)
+
+    assert opened(published) == [
+        ("threshold", MS + 45_000),
+        ("rate_of_change", MS + 45_000),
+    ]
+    starts = json.loads(valkey.data[f"phase:{FLIGHT_ID}"])
+    assert starts == {"ascent": SECOND + 30}  # the first second the rules saw
+    assert cursor(valkey) == SECOND + 50
+    assert alerts.BUFFERED not in valkey.data
+    skipped = f"rules skip 30 old batches, seconds {SECOND}-{SECOND + 29}"
+    assert skipped in caplog.text
+
+
+def test_old_batches_are_logged_once_even_if_the_drain_then_fails(
+    fake, monkeypatch, caplog
+):
+    valkey, _ = fake
+    real, failing = alerts.detect, [True]
+
+    def detect(message):
+        if message["second"] == SECOND + 31 and failing:
+            failing.pop()
+            raise ConnectionError("DynamoDB unreachable")
+        return real(message)
+
+    monkeypatch.setattr(alerts, "detect", detect)
+    now = SECOND + 30 + 5 * 3600 + 55 * 60  # second 30 is young enough
+    alerts.buffer([batch(n) for n in range(33)], now)
+    for _ in range(2):  # the second drain finds the cursor of the first
+        alerts.drain_all(now, unexpected, unexpected)
+
+    assert not failing
+    assert cursor(valkey) == SECOND + 33
+    assert alerts.BUFFERED not in valkey.data
+    assert caplog.text.count("rules skip") == 1
+    skipped = f"rules skip 30 old batches, seconds {SECOND}-{SECOND + 29}"
+    assert skipped in caplog.text
+
+
+def test_a_copy_that_arrives_during_an_engines_first_drain_is_not_logged_as_skipped(
+    fake, monkeypatch, caplog
+):
+    real = alerts.detect
+
+    def meanwhile(message):
+        if message["second"] == SECOND + 1:
+            alerts.buffer([batch(0)], SECOND)
+        return real(message)
+
+    monkeypatch.setattr(alerts, "detect", meanwhile)
+    alerts.buffer([batch(0), batch(1)], SECOND)
+    alerts.drain_all(SECOND, unexpected, unexpected)
+
+    assert alerts.BUFFERED not in fake[0].data
+    assert caplog.text == ""
+
+
+def test_an_engine_that_joins_an_old_flight_waits_for_the_gap_and_is_checked(fake):
+    valkey, _ = fake
+    published, joined = [], 10 * 3600
+    for n in range(10):
+        arrive(joined + n, SECOND + joined + n, published)
+    assert f"cursor:{ENGINE}" not in valkey.data
+
+    n = joined + WAIT
+    arrive(n, SECOND + n, published, spike=[n])
+
+    assert cursor(valkey) == SECOND + joined + 10  # it now waits for the next second
+    arrive(joined + 10, SECOND + n, published, spike=[joined + 10])
+    assert {at for _, at in opened(published)} == {MS + (joined + 10) * 1000}
+
+
+def test_a_batch_of_any_age_is_checked_while_the_cursor_lives(fake):
+    valkey, _ = fake
+    published = []
+    for n in range(10):
+        arrive(n, SECOND + n, published)
+    for n in (10, 11):  # a queue that is hours behind
+        valkey.pass_time(STATE_LIFE - 60)
+        arrive(n, SECOND + (n - 9) * (STATE_LIFE - 60), published, spike=[11])
+
+    assert opened(published) == SPIKE_11_OPENS
+
+
 # Integration: real Valkey and DynamoDB Local.
 
 
@@ -847,6 +1014,53 @@ def test_redelivered_messages_change_no_alert(queues, table, alerts_table):
         alerts.record(message, published.append)
     assert published == []
     assert stored(alerts_table) == first
+
+
+@pytest.mark.integration
+def test_a_message_redriven_after_its_state_expired_raises_no_second_alert(
+    queues, table, alerts_table, emails, clock, caplog
+):
+    deliver(queues, spike_flight())
+    first = stored(alerts_table)
+    assert len(first) == len(emails()) + 1 == 2
+    table.delete_item(
+        Key={"flightSensor": f"{FLIGHT_ID}#engine-1.vibration", "second": SECOND + 11}
+    )
+    valkey = alerts._valkey()
+    for key in valkey.keys("*"):
+        valkey.expire(key, valkey.ttl(key) - STATE_LIFE)
+    clock.ahead += STATE_LIFE
+    assert valkey.keys() == [f"phase:{FLIGHT_ID}".encode()]
+
+    deliver(queues, spike_flight()[11:12])  # in mid-spike, so it would open two alerts
+    clock.ahead += WAIT
+    proc.poll(queues.sqs, queues.url, queues.dlq, wait_seconds=0)
+
+    assert stored(alerts_table) == first
+    assert emails() == []
+    assert len(table.scan()["Items"]) == 16 * len(CONFIG["sensorTypes"])  # stored again
+    assert f"{ENGINE}: rules skip 1 old batches" in caplog.text
+    assert valkey.keys() == [f"phase:{FLIGHT_ID}".encode()]
+
+
+@pytest.mark.integration
+def test_the_keys_an_engines_flight_leaves_take_about_7150_bytes(alerts_table):
+    """If this grows, so does the memory a flight takes, and fewer engines fit than ADR
+    0001 says. Counts the keys alone, so no client's buffer can change it."""
+    rng, messages = random.Random(1), [batch(n) for n in range(12)]
+    for message in messages:
+        for sensor_id, readings in message["readings"].items():
+            spec = CONFIG["sensorTypes"][sensor_id.split(".")[1]]["phases"]["ascent"]
+            for r in readings:  # every digit, as the simulator sends
+                r["value"] = spec["nominal"] + spec["noise"] * rng.uniform(-1, 1)
+    alerts.buffer(messages, SECOND)
+    alerts.drain_all(SECOND, unexpected, unexpected)
+
+    valkey = alerts._valkey()
+    keys = valkey.keys("*")
+    assert len(keys) == 27  # 25 rule states, the cursor and the phase start
+    size = sum(valkey.memory_usage(key, samples=0) for key in keys)
+    assert size == pytest.approx(7150, rel=0.05)
 
 
 @pytest.mark.integration

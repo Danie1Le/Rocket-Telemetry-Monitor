@@ -35,7 +35,17 @@ from processor.readings import to_dynamo
 log = logging.getLogger("processor")
 
 TTL_SECONDS = 7 * 24 * 60 * 60
-STATE_TTL_SECONDS = 24 * 60 * 60
+# Buffers, cursors and rule states, from their last write.
+STATE_TTL_SECONDS = 6 * 60 * 60
+# Without a cursor the rules skip a batch older than this: they may have run on it before
+# the cursor expired. A younger one they cannot have seen. The cursor is written after the
+# rules run on a batch or give its second up, at the earliest 7 s before that second (the
+# future limit), so it would still be there. The 5 minutes cover those 7 s, two clocks 5 s
+# apart, and the age of a drain's `now`: a loop stuck for about 2 minutes is killed.
+MAX_AGE_WITHOUT_CURSOR_SECONDS = STATE_TTL_SECONDS - 5 * 60
+# Written only when a phase starts, so it must outlive a load test's hours-long phase:
+# without it the rules' grace starts again. One small key per flight.
+PHASE_TTL_SECONDS = 24 * 60 * 60
 # Renewed between batches, so a drainer that dies frees its engine within this.
 DRAIN_LOCK_SECONDS = 10
 BUFFERED = "buffered"  # set of "<flightId>:<engineId>" whose buffer is not empty
@@ -89,7 +99,8 @@ def _update(keys: list[str], change):
         changed, result = change(states)
         pipe.multi()
         for key, state in changed.items():
-            pipe.set(key, json.dumps(state), ex=STATE_TTL_SECONDS)
+            ttl = PHASE_TTL_SECONDS if key.startswith("phase:") else STATE_TTL_SECONDS
+            pipe.set(key, json.dumps(state), ex=ttl)
         return result
 
     return _valkey().transaction(apply, *keys, value_from_callable=True)
@@ -195,8 +206,9 @@ def drain(engine: str, now: int, publish, dead_letter) -> None:
     sent. A batch whose recording still fails after that wait is dead-lettered and
     skipped the same way. A batch before the next expected second is dropped. With no
     start to count from (a flightId that is not a real date), every batch is
-    dead-lettered. Only one processor drains an engine at a time; the others return at
-    once.
+    dead-lettered. With no cursor, a batch too old to tell whether the rules saw it is
+    logged and dropped. Only one processor drains an engine at a time; the others return
+    at once.
     """
     valkey = _valkey()
     lock = valkey.lock(f"drain:{engine}", timeout=DRAIN_LOCK_SECONDS, blocking=False)
@@ -205,8 +217,9 @@ def drain(engine: str, now: int, publish, dead_letter) -> None:
     try:
         wait = load_sensors()["reorderWaitSeconds"]
         key = f"buffer:{engine}"
+        cursor = valkey.get(f"cursor:{engine}")
         try:
-            second = int(valkey.get(f"cursor:{engine}") or _flight_start(engine))
+            second = int(cursor or _flight_start(engine))
         except ValueError as e:
             log.warning("%s: every batch dead-lettered: %s", engine, e)
             for s, held in valkey.hgetall(key).items():
@@ -215,12 +228,25 @@ def drain(engine: str, now: int, publish, dead_letter) -> None:
                 valkey.hdel(key, int(s))  # only once the DLQ has it
             _leave(engine)
             return
-        batches = {}
+        if not cursor:
+            second = max(second, now - MAX_AGE_WITHOUT_CURSOR_SECONDS)
+        first, batches = second, {}
         while True:
             if second not in batches:
                 # What was read is used up, or this second is missing: see what has arrived.
                 held = valkey.hgetall(key)
                 batches = {int(s): json.loads(b) for s, b in held.items()}
+                if not cursor and (old := [s for s in batches if s < first]):
+                    # Now, not at the end: if this drain fails once it has set the
+                    # cursor, the next one takes them for batches the rules saw.
+                    log.warning(
+                        "%s: rules skip %d old batches, seconds %d-%d",
+                        engine,
+                        len(old),
+                        min(old),
+                        max(old),
+                    )
+                    _leave(engine, done=old)
             later, done = [s for s in batches if s > second], []
             if second in batches:
                 held = batches[second]
