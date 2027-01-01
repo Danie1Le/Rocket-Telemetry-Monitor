@@ -1,5 +1,5 @@
-"""Entry point: poll the queue, store each message's readings, buffer its batch and delete
-it, then record the alerts of each engine's batches in second order."""
+"""Entry point: poll the queue, store the messages' readings, buffer their batches and
+delete them, then record the alerts of each engine's batches in second order."""
 
 import json
 import logging
@@ -24,26 +24,67 @@ RETRY_SECONDS = 5
 last_poll = time.monotonic()
 
 
-def handle(sqs, queue_url: str, dlq_url: str, message: dict) -> None:
-    """Store a message and buffer its batch, or dead-letter it now if it can never be
-    stored. Then delete it.
+def handle(sqs, queue_url: str, dlq_url: str, messages: list[dict]) -> None:
+    """Take in one receive: store the messages' readings, buffer their batches, then
+    delete them, each step for all of them together. A message that can never be stored
+    is dead-lettered now, on its own.
 
-    Any other error propagates and the message stays on the queue, so SQS redelivers it
-    and the redrive policy moves it to the DLQ after 3 receives.
+    A message that fails a step skips the later ones and stays on the queue, so SQS
+    redelivers it and the redrive policy moves it to the DLQ after 3 receives.
     """
-    try:
-        body = json.loads(message["Body"])
-        now = int(time.time())
-        readings.store(body, now)
-        alerts.buffer(body, now)
-    except (json.JSONDecodeError, ValidationError) as e:
-        log.warning("message %s dead-lettered: %s", message["MessageId"], e)
-        sqs.send_message(QueueUrl=dlq_url, MessageBody=message["Body"])
-    sqs.delete_message(QueueUrl=queue_url, ReceiptHandle=message["ReceiptHandle"])
+    now = int(time.time())
+    valid, done = [], []
+    for message in messages:
+        try:
+            try:
+                body = json.loads(message["Body"])
+                valid.append((message, body, readings.to_items(body, now)))
+            except (json.JSONDecodeError, ValidationError) as e:
+                log.warning("message %s dead-lettered: %s", message["MessageId"], e)
+                sqs.send_message(QueueUrl=dlq_url, MessageBody=message["Body"])
+                done.append(message)
+        except Exception:
+            log.exception("message %s left for redelivery", message["MessageId"])
+
+    stored = []
+    complete_flags = readings.store([items for _, _, items in valid])
+    for (message, body, _), complete in zip(valid, complete_flags, strict=True):
+        if complete:
+            stored.append((message, body))
+        else:
+            log.error(
+                "message %s left for redelivery: not all its readings are stored",
+                message["MessageId"],
+            )
+    if stored:
+        try:
+            # Not `now`: storing can take seconds, and the reorder wait starts here.
+            alerts.buffer([body for _, body in stored], int(time.time()))
+            done += [message for message, _ in stored]
+        except Exception:
+            ids = [message["MessageId"] for message, _ in stored]
+            log.exception("messages %s left for redelivery", ids)
+    if done:
+        _delete(sqs, queue_url, done)
+
+
+def _delete(sqs, queue_url: str, messages: list[dict]) -> None:
+    # Ids by position: two copies of one message can share a MessageId.
+    entries = [
+        {"Id": str(i), "ReceiptHandle": message["ReceiptHandle"]}
+        for i, message in enumerate(messages)
+    ]
+    response = sqs.delete_message_batch(QueueUrl=queue_url, Entries=entries)
+    for failure in response.get("Failed", []):  # in a 200 response
+        log.error(
+            "message %s not deleted, left for redelivery: %s",
+            messages[int(failure["Id"])]["MessageId"],
+            failure["Code"],
+        )
 
 
 def poll(sqs, queue_url: str, dlq_url: str, wait_seconds: int = 20) -> None:
-    """One receive of up to 10 messages, each handled on its own, then a drain of every
+    """One receive of up to 10 messages, handled together, then a drain of every
     engine with buffered batches before the next receive. A batch that keeps failing
     there is dead-lettered as its stored message."""
     global last_poll
@@ -51,11 +92,12 @@ def poll(sqs, queue_url: str, dlq_url: str, wait_seconds: int = 20) -> None:
         QueueUrl=queue_url, MaxNumberOfMessages=10, WaitTimeSeconds=wait_seconds
     )
     last_poll = time.monotonic()
-    for message in response.get("Messages", []):
+    if messages := response.get("Messages"):
         try:
-            handle(sqs, queue_url, dlq_url, message)
-        except Exception:
-            log.exception("message %s left for redelivery", message["MessageId"])
+            handle(sqs, queue_url, dlq_url, messages)
+        except Exception:  # the delete; every other step's failure is logged inside
+            ids = [message["MessageId"] for message in messages]
+            log.exception("messages %s left for redelivery", ids)
 
     def dead_letter(body):
         sqs.send_message(QueueUrl=dlq_url, MessageBody=json.dumps(body))

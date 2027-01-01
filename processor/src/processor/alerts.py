@@ -141,18 +141,22 @@ def record(message: dict, publish=lambda event: None) -> None:
         _update(key, partial(_written, events))
 
 
-def buffer(message: dict, now: int) -> None:
-    """Hold a stored message's batch until `drain` reaches its second.
+def buffer(messages: list[dict], now: int) -> None:
+    """Hold stored messages' batches until `drain` reaches their seconds: all or none.
 
-    The caller then deletes the SQS message, so the batch lives only in Valkey, as the
-    rule state does. A redelivery keeps the first buffered time (`now`, epoch seconds).
+    The caller then deletes the SQS messages, so the batches live only in Valkey, as the
+    rule state does. A redelivery, or a second copy in `messages`, keeps the first batch
+    and its buffered time (`now`, epoch seconds).
     """
-    engine = f"{message['flightId']}:{message['engineId']}"
-    valkey, key = _valkey(), f"buffer:{engine}"
-    valkey.hsetnx(key, message["second"], json.dumps({"at": now, "message": message}))
-    valkey.expire(key, STATE_TTL_SECONDS)
-    # After the batch, so `_forget` never drops an engine with a batch buffered.
-    valkey.sadd(BUFFERED, engine)
+    # One transaction, so `_forget` never drops an engine with a batch buffered.
+    pipe = _valkey().pipeline()
+    for message in messages:
+        engine = f"{message['flightId']}:{message['engineId']}"
+        held = json.dumps({"at": now, "message": message})
+        pipe.hsetnx(f"buffer:{engine}", message["second"], held)
+        pipe.expire(f"buffer:{engine}", STATE_TTL_SECONDS)
+        pipe.sadd(BUFFERED, engine)
+    pipe.execute()
 
 
 def drain(engine: str, now: int, publish, dead_letter) -> None:

@@ -3,13 +3,13 @@ import threading
 import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
+from types import SimpleNamespace
 
 import pytest
-from botocore.exceptions import ClientError
 
 from processor import __main__ as proc
 from processor import alerts, readings
-from processor.contracts import CONTRACTS_DIR
+from processor.contracts import CONTRACTS_DIR, load_sensors
 
 MESSAGE = json.loads((CONTRACTS_DIR / "sqs-message.example.json").read_text())
 
@@ -63,14 +63,18 @@ def stored(table) -> dict:
     return {(i["sensorId"], int(i["second"])): i for i in table.scan()["Items"]}
 
 
+def without_ttl(items: dict) -> dict:
+    return {key: {k: v for k, v in i.items() if k != "ttl"} for key, i in items.items()}
+
+
 @pytest.fixture
 def store_calls(monkeypatch):
     """Seconds of every message `store` was called with; `store` still runs."""
     calls, real = [], readings.store
 
-    def spy(message, now):
-        calls.append(message["second"])
-        real(message, now)
+    def spy(messages):
+        calls.extend(items[0]["second"] for items in messages)
+        return real(messages)
 
     monkeypatch.setattr(readings, "store", spy)
     return calls
@@ -137,15 +141,15 @@ def test_a_full_valkey_keeps_what_it_holds_and_the_refused_message_stays_queued(
 def test_crash_before_delete_is_redelivered_and_stored_once(
     queues, table, store_calls, monkeypatch
 ):
-    real_delete, crashed = queues.sqs.delete_message, []
+    real_delete, crashed = queues.sqs.delete_message_batch, []
 
     def crash_once(**kwargs):
         if not crashed:
             crashed.append(True)
             raise ConnectionError("crashed after store, before delete")
-        real_delete(**kwargs)
+        return real_delete(**kwargs)
 
-    monkeypatch.setattr(queues.sqs, "delete_message", crash_once)
+    monkeypatch.setattr(queues.sqs, "delete_message_batch", crash_once)
     send(queues, MESSAGE)
 
     run_loop(queues, until=lambda: bool(store_calls))
@@ -153,29 +157,33 @@ def test_crash_before_delete_is_redelivered_and_stored_once(
     run_loop(queues, until=lambda: depth(queues, queues.url) == 0)
 
     assert store_calls == [MESSAGE["second"]] * 2
-    assert stored(table) == first  # the redelivery changed nothing, not even ttl
+    # The redelivery wrote the same items; only the ttl counts from the later write.
+    assert without_ttl(stored(table)) == without_ttl(first)
 
 
 @pytest.mark.integration
 def test_poison_message_reaches_dlq_after_3_receives_and_queue_keeps_flowing(
-    queues, table, monkeypatch
+    queues, table, store_calls, request
 ):
     poison, good = at_second(MESSAGE["second"] + 10), MESSAGE
-    real_store, poison_attempts = readings.store, []
 
-    def store(message, now):
-        if message["second"] == poison["second"]:
-            poison_attempts.append(now)
-            raise ClientError({"Error": {"Code": "InternalServerError"}}, "PutItem")
-        real_store(message, now)
+    def refuse_poison(params, **kwargs):
+        # DynamoDB refuses a whole call for one item it cannot take.
+        if str(poison["second"]).encode() in params["body"]:
+            error = {"Code": "ValidationException", "Message": "bad item"}
+            return SimpleNamespace(status_code=400), {"Error": error}
 
-    monkeypatch.setattr(readings, "store", store)
+    events = readings._table().meta.client.meta.events
+    events.register("before-call.dynamodb.BatchWriteItem", refuse_poison)
+    request.addfinalizer(
+        lambda: events.unregister("before-call.dynamodb.BatchWriteItem", refuse_poison)
+    )
     send(queues, poison)
     send(queues, good)
 
     run_loop(queues, until=lambda: depth(queues, queues.dlq) == 1, polls=15)
 
-    assert len(poison_attempts) == 3
+    assert store_calls.count(poison["second"]) == 3
     assert {second for _, second in stored(table)} == {good["second"]}
     assert depth(queues, queues.url) == 0
     assert [json.loads(b) for b in dead_letters(queues)] == [poison]
@@ -218,6 +226,48 @@ def test_bad_message_is_dead_lettered_at_once_and_nothing_stored(queues, table, 
 
 
 @pytest.mark.integration
+def test_a_bad_message_is_dead_lettered_alone_and_two_copies_of_another_go_through(
+    queues, table
+):
+    for message in (MESSAGE, "not json", MESSAGE):
+        send(queues, message)
+
+    run_loop(queues, until=lambda: depth(queues, queues.url) == 0)
+
+    assert dead_letters(queues) == ["not json"]
+    assert {second for _, second in stored(table)} == {MESSAGE["second"]}
+    assert len(stored(table)) == len(MESSAGE["readings"])
+
+
+@pytest.mark.integration
+def test_a_failed_entry_of_a_grouped_delete_is_logged_and_redelivered(
+    queues, table, store_calls, monkeypatch, caplog
+):
+    real_delete, failed = queues.sqs.delete_message_batch, []
+
+    def fail_first_entry_once(QueueUrl, Entries):
+        if failed:
+            return real_delete(QueueUrl=QueueUrl, Entries=Entries)
+        failed.append(Entries[0])
+        if Entries[1:]:
+            real_delete(QueueUrl=QueueUrl, Entries=Entries[1:])
+        error = {"Id": Entries[0]["Id"], "SenderFault": False, "Code": "InternalError"}
+        return {"Failed": [error]}
+
+    monkeypatch.setattr(queues.sqs, "delete_message_batch", fail_first_entry_once)
+    for offset in (0, 1):
+        send(queues, at_second(MESSAGE["second"] + offset))
+
+    run_loop(queues, until=lambda: bool(failed))
+    assert "not deleted, left for redelivery: InternalError" in caplog.text
+    assert depth(queues, queues.url) >= 1
+
+    run_loop(queues, until=lambda: depth(queues, queues.url) == 0)
+    assert len(store_calls) == 3  # one of the two again
+    assert depth(queues, queues.dlq) == 0
+
+
+@pytest.mark.integration
 def test_contract_example_message_is_stored_as_the_example_item(queues, table):
     item = json.loads((CONTRACTS_DIR / "readings-item.example.json").read_text())
     send(queues, MESSAGE)
@@ -229,6 +279,32 @@ def test_contract_example_message_is_stored_as_the_example_item(queues, table):
     )
     del actual["ttl"], item["ttl"]  # ttl depends on the processor's clock
     assert actual == item
+
+
+@pytest.mark.integration
+def test_a_receive_of_ten_messages_is_taken_in_with_four_calls(
+    queues, table, network_calls, monkeypatch
+):
+    monkeypatch.setattr(alerts, "drain_all", lambda *args: None)  # only the intake
+    every_sensor = [f"engine-1.{t}" for t in load_sensors()["sensorTypes"]]
+    for second in range(MESSAGE["second"], MESSAGE["second"] + 10):
+        ts = [{"ts": second * 1000, "value": 1.5}]
+        send(
+            queues,
+            {**MESSAGE, "second": second, "readings": dict.fromkeys(every_sensor, ts)},
+        )
+    network_calls.clear()
+
+    proc.poll(queues.sqs, queues.url, queues.dlq, wait_seconds=1)
+
+    assert network_calls == {
+        "sqs.ReceiveMessage": 1,
+        "dynamodb.BatchWriteItem": 2,  # 10 messages x 5 sensors, 25 items a call
+        "valkey": 1,
+        "sqs.DeleteMessageBatch": 1,
+    }
+    assert len(stored(table)) == 50
+    assert depth(queues, queues.url) == 0
 
 
 @pytest.fixture

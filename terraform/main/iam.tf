@@ -22,7 +22,7 @@ data "aws_iam_policy_document" "demo" {
   }
 
   statement {
-    actions   = ["dynamodb:PutItem"]
+    actions   = ["dynamodb:BatchWriteItem"]
     resources = [aws_dynamodb_table.readings.arn]
   }
 
